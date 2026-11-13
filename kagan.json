@@ -1,10 +1,10 @@
 {
   "id": "dev.kagan.auto-name",
   "name": "Auto Name",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "kagan": ">=0.1.0",
   "entry": "main.js",
-  "instructions": "Names a thread once, from its prompt, changed paths, events, branch, and project. Deterministic, no model. Kagan keeps a title after the first name, so a thread with a title is left alone. Use Update thread names now to rescan.",
+  "instructions": "Names a thread once, from its prompt and the files it changed. Deterministic, no model. Kagan keeps a title after the first name, so a thread with a title is left alone. Settings are the only control.",
   "powers": {
     "areas": ["threads", "database"]
   },
@@ -26,28 +26,6 @@
       "options": ["2", "3", "4"],
       "default": "4"
     }
-  },
-  "commands": [
-    {
-      "id": "refresh",
-      "title": "Update thread names now",
-      "when": "always"
-    },
-    {
-      "id": "where-enabled",
-      "title": "Show where to turn renaming on or off",
-      "when": "always"
-    }
-  ],
-  "ui": {
-    "panels": [
-      {
-        "id": "status",
-        "title": "Auto Name",
-        "view": "StatusPanel",
-        "placement": "left"
-      }
-    ]
   },
   "events": [
     "thread.waiting",

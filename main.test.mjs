@@ -55,10 +55,9 @@ export class KgButton {
 }
 `,
   "kagan-host.mjs": `
-export const state = { settings: {}, logs: [], toasts: [] };
+export const state = { settings: {}, logs: [] };
 export function log(level, message) { state.logs.push({ level, message }); }
 export function settings() { return state.settings; }
-export async function toast(message) { state.toasts.push(message); }
 `,
   "kagan-jobs.mjs": `
 export const state = { pending: [], replied: [], failed: [] };
@@ -194,7 +193,6 @@ async function reset() {
   jobs.state.replied.length = 0;
   jobs.state.failed.length = 0;
   host.state.settings = { enabled: true, intervalSec: "15", maxWords: "4" };
-  host.state.toasts.length = 0;
 }
 
 /** The stored naming state for a thread. */
@@ -332,17 +330,15 @@ test("skips a hidden or archived thread", async () => {
   assert.equal(threads.state.renamed.length, 0);
 });
 
-test("sweeps every listed thread for the refresh command", async () => {
+test("a check names every listed placeholder", async () => {
   await reset();
   threads.state.threads.set("thr_9", thread("thr_9", "agent"));
+  threads.state.threads.set("thr_9b", thread("thr_9b", "claude"));
   threads.state.events = [{ type: "message", data: { role: "user", text: said } }];
 
-  jobs.push({ id: "job_refresh", kind: "command", command: "refresh" });
-  await waitFor(() => threads.state.renamed.length === 1, "the refresh sweep");
+  await event("thr_9");
 
-  assert.deepEqual(jobs.state.replied.map((r) => r.id), ["job_refresh"]);
-  assert.equal(threads.state.renamed.length, 1);
-  assert.equal(host.state.toasts.length, 1);
+  assert.equal(threads.state.renamed.length, 2);
 });
 
 test("falls back to list() when the sidebar is not ready", async () => {
@@ -351,8 +347,7 @@ test("falls back to list() when the sidebar is not ready", async () => {
   threads.state.threads.set("thr_10", thread("thr_10", "agent"));
   threads.state.events = [{ type: "message", data: { role: "user", text: said } }];
 
-  jobs.push({ id: "job_refresh_2", kind: "command", command: "refresh" });
-  await waitFor(() => threads.state.renamed.length === 1, "the fallback sweep");
+  await event("thr_missing");
 
   assert.equal(threads.state.renamed.length, 1);
 });
@@ -372,41 +367,9 @@ test("does not spend a full sweep inside the wait interval", async () => {
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(threads.state.renamed.length, 1, "no sweep inside the interval");
 
-  // A refresh ignores the interval.
-  jobs.push({ id: "job_refresh_3", kind: "command", command: "refresh" });
-  await waitFor(() => threads.state.renamed.length === 2, "the forced sweep");
-});
-
-test("the panel lists the last names it wrote", async () => {
-  await reset();
-  threads.state.threads.set("thr_panel", thread("thr_panel", "agent"));
-  threads.state.events = [{ type: "message", data: { role: "user", text: said } }];
-  jobs.push({ id: "job_panel", kind: "command", command: "refresh" });
-  await waitFor(() => host.state.toasts.length === 1, "the panel sweep");
-
-  const { StatusPanel } = await import("./main.js");
-  const panel = new StatusPanel();
-  const cx = { timer: { every: () => null }, notify: () => {} };
-  panel.init({}, cx);
-  panel.rows = await (await import("./store.js")).recentNames();
-  panel.summary = "test";
-  assert.ok(panel.render(), "render returns a node");
-  assert.equal(panel.rows[0].title, "auto thread naming");
-});
-
-test("answers every command the manifest declares", async () => {
-  await reset();
-  const manifest = JSON.parse(
-    await (await import("node:fs/promises")).readFile(new URL("./kagan.json", import.meta.url), "utf8"),
-  );
-  for (const command of manifest.commands) {
-    jobs.push({ id: `job_${command.id}`, kind: "command", command: command.id });
-  }
-  await waitFor(
-    () => jobs.state.replied.length + jobs.state.failed.length >= manifest.commands.length,
-    "every command to reply",
-  );
-  assert.deepEqual(jobs.state.failed, [], "a declared command must not throw");
+  await db.run("UPDATE meta SET value = ? WHERE key = ?", ["1", "last_sweep_at"]);
+  await event("thr_12");
+  await waitFor(() => threads.state.renamed.length === 2, "the next check");
 });
 
 test("reports a job that throws instead of dying", async () => {
@@ -424,9 +387,7 @@ test("keeps going when a thread cannot be read", async () => {
   // A job for a thread that is gone must not stop the sweep.
   await event("thr_missing");
   assert.deepEqual(jobs.state.failed, []);
-
-  jobs.push({ id: "job_refresh_4", kind: "command", command: "refresh" });
-  await waitFor(() => threads.state.renamed.length === 1, "the sweep after a bad id");
+  assert.equal(threads.state.renamed.length, 1);
 });
 
 test("replies to a disabled event job without doing anything", async () => {

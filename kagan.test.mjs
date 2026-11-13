@@ -27,3 +27,10 @@ test("every declared setting is read, and nothing else is", () => {
 test("the plugin asks only for the areas it uses", () => {
   assert.deepEqual(manifest.powers.areas, ["threads", "database"]);
 });
+
+test("settings are the only surface", () => {
+  assert.equal("ui" in manifest, false);
+  assert.equal("commands" in manifest, false);
+  assert.equal(source.includes("StatusPanel"), false);
+  assert.equal(source.includes("toast("), false);
+});

@@ -2,7 +2,7 @@
 /** Naming state in the plugin's own SQLite file. No naming rules live here.
  *
  * Failure contract: every call throws. A caller that cannot continue should
- * let it out; a caller that can (the panel) catches and says so.
+ * let it out; the sweep catches a failure and tries again on the next check.
  */
 import { migrate, query, run as dbRun } from "kagan/database";
 
@@ -14,17 +14,19 @@ let ready = null;
  * statement is never applied twice and a new one only reaches old databases.
  */
 export const MIGRATIONS = [
+  // 0.2 stored these two with this spacing. Kagan compares each statement
+  // byte for byte, so a reformat is a different migration and is refused.
   `CREATE TABLE IF NOT EXISTS names (
-    thread_id TEXT PRIMARY KEY,
-    auto_title TEXT NOT NULL,
-    content_fp TEXT NOT NULL,
-    reason TEXT NOT NULL,
-    renamed_at INTEGER NOT NULL
-  )`,
+        thread_id TEXT PRIMARY KEY,
+        auto_title TEXT NOT NULL,
+        content_fp TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        renamed_at INTEGER NOT NULL
+      )`,
   `CREATE TABLE IF NOT EXISTS meta (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-  )`,
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      )`,
   `ALTER TABLE names ADD COLUMN settled INTEGER NOT NULL DEFAULT 0`,
   // 0.4: the evidence fingerprint was never compared to anything, so it goes.
   `CREATE TABLE names_v4 (
@@ -95,24 +97,6 @@ export async function saveState({ threadId, title, reason, settled }) {
        settled = excluded.settled`,
     [threadId, title, reason, Date.now(), settled ? 1 : 0],
   );
-}
-
-/**
- * The last names written, newest first, for the panel.
- * @returns {Promise<{ title: string, reason: import("./policy.js").NameReason }[]>}
- */
-export async function recentNames() {
-  await ensureDb();
-  const rows = /** @type {{ auto_title: string, reason: string }[]} */ (
-    await query(
-      "SELECT auto_title, reason FROM names ORDER BY renamed_at DESC, thread_id DESC LIMIT 8",
-      [],
-    )
-  );
-  return rows.map((row) => ({
-    title: row.auto_title,
-    reason: /** @type {import("./policy.js").NameReason} */ (row.reason),
-  }));
 }
 
 /**

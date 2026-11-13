@@ -58,14 +58,32 @@ after(async () => {
   await rm(sandbox, { recursive: true, force: true });
 });
 
+/** The migration text 0.2 wrote. A later list must start with these bytes. */
+const STORED_BY_0_2 = [
+  `CREATE TABLE IF NOT EXISTS names (
+        thread_id TEXT PRIMARY KEY,
+        auto_title TEXT NOT NULL,
+        content_fp TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        renamed_at INTEGER NOT NULL
+      )`,
+  `CREATE TABLE IF NOT EXISTS meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      )`,
+];
+
 /** A database at the shape an older version of this plugin wrote. */
 function oldDatabase() {
   const db = new DatabaseSync(":memory:");
-  db.exec(store.MIGRATIONS[0]);
-  db.exec(store.MIGRATIONS[1]);
+  for (const sql of STORED_BY_0_2) db.exec(sql);
   db.exec("INSERT INTO names VALUES ('thr_old', 'old name', 'fp', 'better', 1)");
   return db;
 }
+
+test("keeps the migration text 0.2 already stored", () => {
+  assert.deepEqual(store.MIGRATIONS.slice(0, STORED_BY_0_2.length), STORED_BY_0_2);
+});
 
 test("remembers a name and settles the thread", async () => {
   assert.equal(await store.loadState("thr_1"), null);
@@ -99,18 +117,6 @@ test("upgrades a 0.2 database and drops the unused fingerprint", () => {
   assert.equal(row.auto_title, "old name");
   assert.equal(row.settled, 0, "an existing name is not settled by the migration");
   old.close();
-});
-
-test("lists the newest names first, with its own rows", async () => {
-  await database.query("DELETE FROM names", []);
-  await store.saveState({ threadId: "thr_2", title: "second name", reason: "better", settled: true });
-  await store.saveState({ threadId: "thr_3", title: "third name", reason: "better", settled: true });
-
-  const rows = await store.recentNames();
-  assert.deepEqual(
-    rows.map((row) => row.title),
-    ["third name", "second name"],
-  );
 });
 
 test("remembers when the last sweep ran", async () => {

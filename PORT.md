@@ -47,8 +47,8 @@ Close (what differs):
   a turn to end or the next sweep, so the evidence is real rather than
   half-typed.
 - bb has no rescan; a title is generated once when the thread is created. This
-  is event-driven and can miss a busy thread, so it has Update thread names now
-  (command, panel button) and a check interval.
+  names a thread when one of its events arrives, and again on a check interval
+  for threads that were quiet. There is no command and no panel.
 - bb shows the full title in a tooltip and renames inline on double-click;
   kagan's sidebar belongs to the host, so this plugin has neither.
 
@@ -71,9 +71,9 @@ Gaps (workaround, or cannot move):
 Powers asked:
 - areas: threads, database
 
-Right panel: no (left tool panel)
+Right panel: no
 Theme: no theme
 kg plugin check: passed
-Manifest version: 0.4.0 (names table schema 0.4)
+Manifest version: 0.5.0 (names table schema 0.4)
 Tried: node --test (45 tests across text, name, policy, signal, store, main)
 ```

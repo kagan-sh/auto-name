@@ -26,16 +26,16 @@ Approve **threads** and **database** in the window.
 
 ## Use
 
-- Open **Auto Name** from the rail, or run **Update thread names now**
-- Settings → Auto Name:
-  - **Rename threads automatically**
-  - **Wait at least this many seconds between checks**
-  - **Max words in a thread name**
+The plugin draws nothing. Settings → Auto Name is the only control:
 
-Refresh rescans threads that have no name yet; it never overrides a title that
-is already set. Refresh works even while automatic renaming is off, because you
-asked for it. A prompt of fewer than five words is not enough evidence, so
-such a thread keeps its title until a longer prompt or changed files arrive.
+- **Rename threads automatically**
+- **Wait at least this many seconds between checks**
+- **Max words in a thread name**
+
+While renaming is on, a thread still named after its program is renamed once,
+from the prompt and the files it changed. A title set in the window stays. A
+prompt of fewer than five words is not enough evidence, so that thread keeps
+its title until a longer prompt or a changed file arrives.
 
 ## Develop
 

@@ -1,20 +1,15 @@
 // @ts-check
+/**
+ * Names a placeholder thread once, from what was said and which files changed.
+ * The host keeps this view off screen. Settings are the only control.
+ */
 import { View, div } from "gpui-kit";
-import { v_flex } from "gpui-base";
-import { KgButton } from "gpui-component";
-import { log, settings, toast } from "kagan/host";
+import { log, settings } from "kagan/host";
 import { next, reply, fail } from "kagan/jobs";
 import { get, list, rename, sidebar } from "kagan/threads";
 import { MAX_WORDS } from "./text.js";
 import { decideName, isFinalReason, isKeptTitleError } from "./policy.js";
-import {
-  ensureDb,
-  loadState,
-  readLastSweepAt,
-  recentNames,
-  recordSweep,
-  saveState,
-} from "./store.js";
+import { ensureDb, loadState, readLastSweepAt, recordSweep, saveState } from "./store.js";
 import { gatherSignal } from "./signal.js";
 
 /** A failure as one log line, with the stack when the error has one. */
@@ -24,17 +19,12 @@ function describe(error) {
 
 /**
  * One queued piece of work: a sweep over every thread, or one thread by id.
- * @typedef {{ kind: "sweep", force: boolean, toast?: boolean }
- *   | { kind: "thread", threadId: string }} Work
+ * @typedef {{ kind: "sweep" } | { kind: "thread", threadId: string }} Work
  */
 
 /** @type {Work[]} */
 const queue = [];
 let draining = false;
-/** Names written and threads skipped by the last sweep in this session. */
-/** @type {{ renamed: number, skipped: number } | null} */
-let lastRun = null;
-
 
 export default class Plugin extends View {
   init(_props, cx) {
@@ -59,8 +49,10 @@ export default class Plugin extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         try {
-          await ensureDb();
-          queue.push({ kind: "sweep", force: false });
+          if (cfg().enabled) {
+            await ensureDb();
+            queue.push({ kind: "sweep" });
+          }
         } catch (error) {
           log("error", `sweep timer: ${describe(error)}`);
         }
@@ -82,73 +74,12 @@ export default class Plugin extends View {
   }
 }
 
-export class StatusPanel extends View {
-  init(_props, cx) {
-    this.rows = [];
-    this.enabled = true;
-    this.summary = "Starting…";
-    this.timer = cx.timer.every(2000, async (cx) => {
-      this.enabled = cfg().enabled;
-      try {
-        this.rows = await recentNames();
-        this.summary = await describeLastCheck();
-      } catch (error) {
-        this.summary = `Cannot read naming state: ${error}`;
-      }
-      cx.notify();
-    });
-  }
-
-  render() {
-    const lines = this.rows.map((row) =>
-      row.reason && row.reason !== "better" ? `${row.title} · ${row.reason}` : row.title,
-    );
-    const status = this.enabled ? "Renaming is on" : "Renaming is paused";
-    return v_flex()
-      .gap_1()
-      .p_2()
-      .children([
-        new KgButton("refresh-now")
-          .label("Update thread names now")
-          .primary()
-          .compact()
-          .on_click((_e, cx) => {
-            queue.push({ kind: "sweep", force: true, toast: true });
-            this.summary = "Updating…";
-            cx.notify();
-          }),
-        div().child(status),
-        div().child(this.summary),
-        div().child("Kagan keeps a title after the first name, so each thread is named once."),
-        div().child(lines.length ? lines.join("\n") : "No names yet"),
-      ]);
-  }
-}
-
-async function describeLastCheck() {
-  const at = await readLastSweepAt();
-  const when = at ? `Last check: ${new Date(at).toLocaleString()}` : "No check yet — press the button";
-  if (!lastRun) return when;
-  return `${when} · renamed ${lastRun.renamed}, skipped ${lastRun.skipped}`;
-}
-
 /**
  * @param {import("kagan/jobs").Job} job
  * @returns {Promise<null>}
  */
 async function dispatchJob(job) {
   await ensureDb();
-
-  if (job.kind === "command" && job.command === "refresh") {
-    queue.push({ kind: "sweep", force: true, toast: true });
-    log("info", "refresh queued");
-    return null;
-  }
-
-  if (job.kind === "command" && job.command === "where-enabled") {
-    await toast("Settings → Auto Name → Rename threads automatically");
-    return null;
-  }
 
   if (job.kind === "event") {
     const threadId = typeof job.threadId === "string" ? job.threadId : "";
@@ -178,38 +109,28 @@ async function drain() {
 }
 
 /**
+ * A sweep covers every listed thread. One thread's event names that thread,
+ * and the full list only when the check interval has elapsed.
  * @param {Work[]} batch
  */
 async function runBatch(batch) {
-  const forced = batch.some((w) => w.kind === "sweep" && w.force);
-  const toastAfter = batch.some((w) => w.kind === "sweep" && w.toast);
   /** @type {Set<string>} */
   const focus = new Set();
   for (const w of batch) if (w.kind === "thread") focus.add(w.threadId);
+  const sweep = batch.some((w) => w.kind === "sweep");
 
-  /** @type {Set<string>} */
-  const named = new Set();
-  /** @type {Set<string>} */
-  const seen = new Set();
-
-  if (focus.size && !forced) {
+  if (focus.size && !sweep) {
+    /** @type {Set<string>} */
+    const seen = new Set();
     for (const id of focus) {
       seen.add(id);
-      if ((await considerThread(id, { deep: true })) === "named") named.add(id);
+      await considerThread(id);
     }
-    if (await dueForSweep()) {
-      const full = await sweepAll({ force: false, skip: seen });
-      for (const id of full.named) named.add(id);
-      for (const id of full.seen) seen.add(id);
-    }
-  } else {
-    const full = await sweepAll({ force: forced });
-    for (const id of full.named) named.add(id);
-    for (const id of full.seen) seen.add(id);
+    if (await dueForSweep()) await sweepAll({ skip: seen });
+    return;
   }
 
-  lastRun = { renamed: named.size, skipped: seen.size - named.size };
-  if (toastAfter) await toast(`Renamed ${named.size}, skipped ${seen.size - named.size}`);
+  await sweepAll();
 }
 
 function cfg() {
@@ -239,25 +160,21 @@ function isListed(thread) {
 }
 
 /**
- * @param {{ force?: boolean, skip?: Set<string> }} [opts]
- * @returns {Promise<{ named: string[], seen: string[] }>}
+ * @param {{ skip?: Set<string> }} [opts]
+ * @returns {Promise<{ named: number, seen: number }>}
  */
 async function sweepAll(opts = {}) {
   await recordSweep();
-  /** @type {string[]} */
-  const named = [];
-  /** @type {string[]} */
-  const seen = [];
-  if (!cfg().enabled && !opts.force) return { named, seen };
+  let named = 0;
+  let seen = 0;
+  if (!cfg().enabled) return { named, seen };
 
   for (const thread of await visibleThreads()) {
     if (opts.skip?.has(thread.id)) continue;
-    seen.push(thread.id);
-    if ((await considerThread(thread.id, { deep: true, force: !!opts.force })) === "named") {
-      named.push(thread.id);
-    }
+    seen++;
+    if ((await considerThread(thread.id)) === "named") named++;
   }
-  log("info", `sweep (${opts.force ? "force" : "soft"}): named ${named.length}, seen ${seen.length}`);
+  log("info", `sweep: named ${named}, seen ${seen}`);
   return { named, seen };
 }
 
@@ -288,13 +205,10 @@ async function remember(name) {
 
 /**
  * @param {string} threadId
- * @param {{ deep?: boolean, force?: boolean }} [opts]
  * @returns {Promise<"named" | "skipped" | "failed">}
  */
-async function considerThread(threadId, opts = {}) {
-  if (!threadId) return "skipped";
-  const c = cfg();
-  if (!c.enabled && !opts.force) return "skipped";
+async function considerThread(threadId) {
+  if (!threadId || !cfg().enabled) return "skipped";
 
   const state = await loadState(threadId);
   if (state?.settled) return "skipped";
@@ -308,7 +222,7 @@ async function considerThread(threadId, opts = {}) {
   }
   if (!isListed(thread)) return "skipped";
 
-  const signal = await gatherSignal(thread, { deep: !!opts.deep });
+  const signal = await gatherSignal(thread, { deep: true });
   const decision = decideName({
     currentTitle: thread.title,
     autoTitle: state?.title,
@@ -316,7 +230,7 @@ async function considerThread(threadId, opts = {}) {
     recent: signal.recent,
     prompt: signal.prompt,
     paths: signal.paths,
-    maxWords: c.maxWords,
+    maxWords: cfg().maxWords,
   });
 
   if (!decision.title) {
