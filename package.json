@@ -1,0 +1,23 @@
+{
+  "name": "kagan-auto-name",
+  "version": "0.6.0",
+  "private": true,
+  "description": "Names kagan threads from what was said and which files changed",
+  "license": "MIT",
+  "homepage": "https://kagan.sh",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kagan-sh/auto-name.git"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "kg plugin check .",
+    "types": "kg plugin types . && tsc -p jsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

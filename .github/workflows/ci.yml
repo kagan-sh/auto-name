@@ -1,0 +1,59 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm test
+
+  plugin:
+    name: plugin check and types (macOS)
+    runs-on: macos-latest
+    env:
+      # Version of kagan the check runs against.
+      KG_VERSION: 0.16.2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      # kg is the app binary; the check reads the manifest and imports the
+      # scripts without opening a window, so the release build runs as is.
+      - name: Fetch kg
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error \
+            --output "$RUNNER_TEMP/kagan.app.tar.gz" \
+            "https://github.com/kagan-sh/kagan/releases/download/v${KG_VERSION}/kagan_${KG_VERSION}_universal.app.tar.gz"
+          mkdir -p "$RUNNER_TEMP/kagan"
+          tar -xzf "$RUNNER_TEMP/kagan.app.tar.gz" -C "$RUNNER_TEMP/kagan"
+          echo "$RUNNER_TEMP/kagan/kagan.app/Contents/MacOS" >> "$GITHUB_PATH"
+      - run: npm ci --ignore-scripts
+      - name: kg plugin check
+        run: env -u KG_SOCKET KG_NO_START=1 kg plugin check .
+      - name: Type check
+        run: env -u KG_SOCKET KG_NO_START=1 npm run types
