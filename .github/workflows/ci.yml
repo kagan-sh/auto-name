@@ -31,8 +31,9 @@ jobs:
     name: plugin check and types (macOS)
     runs-on: macos-latest
     env:
-      # Version of kagan the check runs against.
+      # Version of kagan the check runs against, and the SHA-256 of its asset.
       KG_VERSION: 0.16.2
+      KG_SHA256: c5f59fe7ead2105978da553db28600f8d8d7054c055e1db57c5304eb925c0cfe
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,6 +50,11 @@ jobs:
           curl --fail --location --silent --show-error \
             --output "$RUNNER_TEMP/kagan.app.tar.gz" \
             "https://github.com/kagan-sh/kagan/releases/download/v${KG_VERSION}/kagan_${KG_VERSION}_universal.app.tar.gz"
+          actual=$(shasum -a 256 "$RUNNER_TEMP/kagan.app.tar.gz" | awk '{print $1}')
+          if [ "$actual" != "$KG_SHA256" ]; then
+            echo "checksum mismatch: expected $KG_SHA256, got $actual" >&2
+            exit 1
+          fi
           mkdir -p "$RUNNER_TEMP/kagan"
           tar -xzf "$RUNNER_TEMP/kagan.app.tar.gz" -C "$RUNNER_TEMP/kagan"
           echo "$RUNNER_TEMP/kagan/kagan.app/Contents/MacOS" >> "$GITHUB_PATH"
