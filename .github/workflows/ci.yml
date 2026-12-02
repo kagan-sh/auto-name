@@ -37,8 +37,8 @@ jobs:
       KG_SHA256: c5f59fe7ead2105978da553db28600f8d8d7054c055e1db57c5304eb925c0cfe
       # `kg plugin check` asks a running kagan for the host's types, so the job
       # starts one. Offscreen opens no window and needs no display.
-      KG_DATA_DIR: ${{ runner.temp }}/kagan-data
-      KG_SOCKET: ${{ runner.temp }}/kg.sock
+      KG_DATA_DIR: /tmp/kagan-data
+      KG_SOCKET: /tmp/kg.sock
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
