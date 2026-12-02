@@ -28,6 +28,6 @@
 
 - One name per thread, with the naming state in the plugin's own database.
 
-## 0.1.0 (2026-11-02)
+## 0.2.1 (2026-11-02)
 
 - First release.

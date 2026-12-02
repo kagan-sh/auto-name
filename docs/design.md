@@ -33,11 +33,12 @@ even with automatic renaming switched off.
 
 ## The name
 
-A title is two to four words, up to 36 characters, in lowercase. A candidate is
-scored on how often its words appear in the prompt and in recent events, whether
-they match a changed file, and whether the words are joined in the original
-text. Long phrases are cut at a word boundary, never mid-word, and one vague
-word (`fix`, `update`, `page`) is not enough on its own.
+A title is one to four words, up to 36 characters, in lowercase. Two or three
+words score best; one word wins only when it is specific. A candidate is scored
+on how often its words appear in the prompt and in recent events, whether they
+match a changed file, and whether the words are joined in the original text.
+Long phrases are cut at a word boundary, never mid-word, and a vague word
+(`fix`, `update`, `page`) is penalised, so it rarely wins alone.
 
 The same evidence always gives the same title, and a tie is broken by length and
 then alphabetically, so a name does not flicker between two candidates.

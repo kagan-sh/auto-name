@@ -40,7 +40,7 @@ Kagan keeps a title after the first name. The plugin names a thread one time. A 
 
 ## For agents
 
-Auto Name adds no tools and no skills. An agent does not call it. The plugin names a thread while the agent works, and it does not change that work.
+Auto Name adds no tools and no skills. An agent does not need to call it. The plugin names a thread while the agent works, and it does not change that work.
 
 ## Platforms
 
