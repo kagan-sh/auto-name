@@ -2,6 +2,7 @@
   "name": "kagan-auto-name",
   "version": "0.6.0",
   "private": true,
+  "type": "module",
   "description": "Names kagan threads from what was said and which files changed",
   "license": "MIT",
   "homepage": "https://kagan.sh",
