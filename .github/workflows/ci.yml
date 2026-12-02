@@ -30,24 +30,30 @@ jobs:
   plugin:
     name: plugin check and types (macOS)
     runs-on: macos-latest
+    timeout-minutes: 15
     env:
       # Version of kagan the check runs against, and the SHA-256 of its asset.
       KG_VERSION: 0.16.2
       KG_SHA256: c5f59fe7ead2105978da553db28600f8d8d7054c055e1db57c5304eb925c0cfe
+      # `kg plugin check` asks a running kagan for the host's types, so the job
+      # starts one. Offscreen opens no window and needs no display.
+      KG_DATA_DIR: ${{ runner.temp }}/kagan-data
+      KG_SOCKET: ${{ runner.temp }}/kg.sock
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        timeout-minutes: 5
         with:
           node-version: 24
           cache: npm
-      # kg is the app binary; the check reads the manifest and imports the
-      # scripts without opening a window, so the release build runs as is.
       - name: Fetch kg
+        timeout-minutes: 8
         run: |
           set -euo pipefail
-          curl --fail --location --silent --show-error \
+          curl --fail --location --silent --show-error --max-time 300 \
             --output "$RUNNER_TEMP/kagan.app.tar.gz" \
             "https://github.com/kagan-sh/kagan/releases/download/v${KG_VERSION}/kagan_${KG_VERSION}_universal.app.tar.gz"
           actual=$(shasum -a 256 "$RUNNER_TEMP/kagan.app.tar.gz" | awk '{print $1}')
@@ -59,7 +65,27 @@ jobs:
           tar -xzf "$RUNNER_TEMP/kagan.app.tar.gz" -C "$RUNNER_TEMP/kagan"
           echo "$RUNNER_TEMP/kagan/kagan.app/Contents/MacOS" >> "$GITHUB_PATH"
       - run: npm ci --ignore-scripts
+        timeout-minutes: 5
+      - name: Start kg
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          kg --offscreen >"$RUNNER_TEMP/kg.log" 2>&1 &
+          echo "$!" >"$RUNNER_TEMP/kg.pid"
+          for _ in $(seq 1 100); do
+            if [ -S "$KG_SOCKET" ]; then exit 0; fi
+            if ! kill -0 "$(cat "$RUNNER_TEMP/kg.pid")" 2>/dev/null; then break; fi
+            sleep 0.2
+          done
+          cat "$RUNNER_TEMP/kg.log"
+          exit 1
       - name: kg plugin check
-        run: env -u KG_SOCKET KG_NO_START=1 kg plugin check .
+        timeout-minutes: 3
+        run: kg plugin check .
       - name: Type check
-        run: env -u KG_SOCKET KG_NO_START=1 npm run types
+        timeout-minutes: 5
+        run: npm run types
+      - name: Stop kg
+        if: always()
+        timeout-minutes: 2
+        run: kill "$(cat "$RUNNER_TEMP/kg.pid")" 2>/dev/null || true
