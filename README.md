@@ -46,4 +46,4 @@ node --test   # needs Node 22.5+ for node:sqlite in the tests
 npx -p typescript@5 tsc -p jsconfig.json   # needs the generated kagan.d.ts and gpui-kit.d.ts
 ```
 
-`PORT.md` records how this compares with bb's thread titling.
+`docs/design.md` says how a title is chosen, what the host keeps, and which powers the plugin asks for.

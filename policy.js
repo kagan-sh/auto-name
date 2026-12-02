@@ -6,7 +6,7 @@
 import { cleanText, splitCommands } from "./text.js";
 import { isPlaceholder, pathHints, proposeTitle } from "./name.js";
 
-/** bb titles a prompt only when it carries this many words; with one shot we wait for the same. */
+/** A prompt this short is not evidence; a thread is named once, so the scorer waits for more. */
 export const MIN_EVIDENCE_WORDS = 5;
 
 /**
@@ -15,7 +15,7 @@ export const MIN_EVIDENCE_WORDS = 5;
  */
 
 /**
- * bb spends a title on a prompt of 5+ words, a command, or real changed files.
+ * A prompt of 5+ words, a command, or a changed file is enough to spend the one name on.
  * A one-word "continue" must keep the thread's current title.
  * @param {string} prompt what the person said
  * @param {string[]} [paths] files the thread changed
@@ -30,7 +30,7 @@ export function hasEnoughEvidence(prompt, paths = []) {
   return pathHints(paths || []).length > 0;
 }
 
-/** Kagan keeps a title after the first rename, and says so in this message (see PORT.md). */
+/** Kagan keeps a title after the first rename and says so in this message (see docs/design.md). */
 export function isKeptTitleError(error) {
   return /title is kept/i.test(String(error));
 }
