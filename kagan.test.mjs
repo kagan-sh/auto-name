@@ -39,4 +39,7 @@ test("every declared command is handled, and only those", () => {
   for (const id of declared) {
     assert.ok(source.includes(`job.command === "${id}"`), `main.js never handles ${id}`);
   }
+  for (const [, id] of source.matchAll(/job\.command === "([a-z0-9-]+)"/g)) {
+    assert.ok(declared.includes(id), `main.js handles undeclared command ${id}`);
+  }
 });
