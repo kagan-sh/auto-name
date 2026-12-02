@@ -23,7 +23,7 @@ Auto Name is a [kagan](https://kagan.sh) plugin. It replaces the program name in
 kg plugin install git:https://github.com/kagan-sh/auto-name@main
 ```
 
-Approve **threads** and **database** in the window. Kagan enables the plugin.
+Approve **threads** and **database** when kagan asks.
 
 ## Usage
 
