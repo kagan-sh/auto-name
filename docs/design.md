@@ -96,6 +96,9 @@ kg plugin check .           # manifest and script check
 npm run types               # writes the .d.ts files, then runs tsc
 ```
 
+Inside a kagan thread, `KG_SOCKET` names the running app, and `kg` waits about
+40 seconds for it. Unset it first: `env -u KG_SOCKET kg plugin check .`.
+
 `kg plugin reload dev.kagan.auto-name` loads a change into a running kagan.
 
 The demo GIF and the social preview come from the two HTML files in
