@@ -24,7 +24,18 @@ function describe(error) {
 
 /** @type {Work[]} */
 const queue = [];
-let draining = false;
+/** The drain loop's next wait, resolved by the next piece of work. */
+let wake = null;
+
+/** Queue work and wake the one drain loop; nothing runs on a timer of its own. */
+function enqueue(work) {
+  queue.push(work);
+  if (wake) {
+    const resume = wake;
+    wake = null;
+    resume();
+  }
+}
 
 export default class Plugin extends View {
   init(_props, cx) {
@@ -51,7 +62,7 @@ export default class Plugin extends View {
         try {
           if (cfg().enabled) {
             await ensureDb();
-            queue.push({ kind: "sweep" });
+            enqueue({ kind: "sweep" });
           }
         } catch (error) {
           log("error", `sweep timer: ${describe(error)}`);
@@ -60,11 +71,11 @@ export default class Plugin extends View {
       }
     });
 
-    // Adaptive poll: wake fast when work is queued.
-    cx.spawn(async (cx) => {
+    cx.spawn(async () => {
       for (;;) {
+        if (!queue.length) await new Promise((resolve) => (wake = resolve));
+        wake = null;
         await drain();
-        await cx.sleep(queue.length ? 40 : 600);
       }
     });
   }
@@ -83,7 +94,7 @@ async function dispatchJob(job) {
 
   if (job.kind === "event") {
     const threadId = typeof job.threadId === "string" ? job.threadId : "";
-    if (threadId && cfg().enabled) queue.push({ kind: "thread", threadId });
+    if (threadId && cfg().enabled) enqueue({ kind: "thread", threadId });
     return null;
   }
 
@@ -91,20 +102,14 @@ async function dispatchJob(job) {
 }
 
 async function drain() {
-  if (draining || queue.length === 0) return;
-  draining = true;
-  try {
-    while (queue.length) {
-      const batch = queue.splice(0, queue.length);
-      try {
-        await runBatch(batch);
-      } catch (error) {
-        // One bad batch must not lose the rest of the queue.
-        log("error", `drain: ${describe(error)}`);
-      }
+  while (queue.length) {
+    const batch = queue.splice(0, queue.length);
+    try {
+      await runBatch(batch);
+    } catch (error) {
+      // One bad batch must not lose the rest of the queue.
+      log("error", `drain: ${describe(error)}`);
     }
-  } finally {
-    draining = false;
   }
 }
 
