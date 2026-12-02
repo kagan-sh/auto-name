@@ -2,7 +2,7 @@
   "id": "dev.kagan.auto-name",
   "name": "Auto Name",
   "version": "0.6.0",
-  "kagan": ">=0.1.0",
+  "kagan": ">=0.5.0",
   "entry": "main.js",
   "instructions": "Names a thread once, from its prompt and the files it changed. Deterministic, no model. Kagan keeps a title after the first name, so a thread with a title is left alone. Settings and the thread menu's Name this thread now are the only controls.",
   "powers": {
