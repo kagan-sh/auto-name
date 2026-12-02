@@ -1,0 +1,32 @@
+# Changelog
+
+## 0.6.0 (2026-12-02)
+
+### Added
+
+- A **Name this thread now** command in the thread menu. It names the shown thread from the evidence there is, without the five-word bar, and it works while automatic renaming is off.
+- CI: the tests run on macOS, Windows and Linux; `kg plugin check` and the type check run against a pinned kagan release.
+- A dependabot configuration for npm and GitHub Actions.
+
+### Changed
+
+- The plugin wakes on an event or on the check interval. It no longer runs a 600 ms poll for the life of the app.
+- A deep read takes 100 events and 60 changed paths, instead of 48 and 40.
+
+### Removed
+
+- The comparison note with another product, and every mention of it in comments, docs and test fixtures. `docs/design.md` replaces `PORT.md`.
+
+## 0.5.0 (2026-11-13)
+
+- Names a thread from the prompt, the changed files, the branch and the project.
+- Keeps a title that the person set.
+- Settings: automatic renaming, the check interval, and the word limit.
+
+## 0.4.0 (2026-11-05)
+
+- One name per thread, with the naming state in the plugin's own database.
+
+## 0.1.0 (2026-11-02)
+
+- First release.

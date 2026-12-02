@@ -84,3 +84,21 @@ in `database`. It runs no program, fetches nothing and reads no folder.
 The plugin makes no operating-system call: paths are split on `/` and `\`, and
 everything else is text and the host's API. It behaves the same on macOS,
 Windows and Linux, and its tests run on all three in CI.
+
+## Working on the plugin
+
+You need Node 24 or newer, and `kg` on your `PATH`.
+
+```sh
+npm ci
+npm test                    # the plugin's own tests
+kg plugin check .           # manifest and script check
+npm run types               # writes the .d.ts files, then runs tsc
+```
+
+`kg plugin reload dev.kagan.auto-name` loads a change into a running kagan.
+
+The demo GIF and the social preview come from the two HTML files in
+`docs/assets`. Render `demo.html` at frame `#0` to `#63` in a headless browser at
+900×540, then assemble the frames with ffmpeg at 10 fps. No screen capture is
+involved: the frames use fixture data and the plugin's own scorer.
