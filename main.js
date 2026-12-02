@@ -1,7 +1,8 @@
 // @ts-check
 /**
  * Names a placeholder thread once, from what was said and which files changed.
- * The host keeps this view off screen. Settings are the only control.
+ * The host keeps this view off screen. Settings and the thread menu's command
+ * are the only controls.
  */
 import { View, div } from "gpui-kit";
 import { log, settings } from "kagan/host";
@@ -95,6 +96,13 @@ async function dispatchJob(job) {
   if (job.kind === "event") {
     const threadId = typeof job.threadId === "string" ? job.threadId : "";
     if (threadId && cfg().enabled) enqueue({ kind: "thread", threadId });
+    return null;
+  }
+
+  if (job.kind === "command" && job.command === "name-now") {
+    const threadId = typeof job.threadId === "string" ? job.threadId : "";
+    // The person asked, so the five-word bar and the setting do not apply.
+    if (threadId) await considerThread(threadId, { force: true });
     return null;
   }
 
@@ -210,10 +218,12 @@ async function remember(name) {
 
 /**
  * @param {string} threadId
+ * @param {{ force?: boolean }} [opts] force: the person asked for this thread
  * @returns {Promise<"named" | "skipped" | "failed">}
  */
-async function considerThread(threadId) {
-  if (!threadId || !cfg().enabled) return "skipped";
+async function considerThread(threadId, opts = {}) {
+  if (!threadId) return "skipped";
+  if (!cfg().enabled && !opts.force) return "skipped";
 
   const state = await loadState(threadId);
   if (state?.settled) return "skipped";
@@ -225,7 +235,7 @@ async function considerThread(threadId) {
     log("warn", `get ${threadId}: ${describe(error)}`);
     return "failed";
   }
-  if (!isListed(thread)) return "skipped";
+  if (!opts.force && !isListed(thread)) return "skipped";
 
   const signal = await gatherSignal(thread, { deep: true });
   const decision = decideName({
@@ -236,6 +246,7 @@ async function considerThread(threadId) {
     prompt: signal.prompt,
     paths: signal.paths,
     maxWords: cfg().maxWords,
+    force: opts.force,
   });
 
   if (!decision.title) {

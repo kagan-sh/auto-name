@@ -29,7 +29,7 @@ export async function gatherSignal(thread, opts = {}) {
     recent: [...said.recent, ...place.recent],
     // Only what the person said or answered; paths and tool lines are not a prompt.
     prompt: said.prompt,
-    paths: [...new Set([...changed, ...said.paths])].slice(0, 40),
+    paths: [...new Set([...changed, ...said.paths])].slice(0, 60),
   };
 }
 
@@ -76,7 +76,7 @@ async function readSaid(thread, opts) {
   const paths = [];
   try {
     // Newest first — cheap slice for latest state; the tail becomes goal-ish leftovers.
-    const logEvents = await events(thread.id, { limit: opts.deep ? 48 : 24, order: "desc" });
+    const logEvents = await events(thread.id, { limit: opts.deep ? 100 : 40, order: "desc" });
     for (const ev of logEvents.slice().reverse()) {
       const data = /** @type {Record<string, unknown>} */ (ev.data || {});
       const read = readEvent(ev.type, data);

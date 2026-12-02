@@ -236,6 +236,12 @@ async function event(threadId, id = `job_${Math.random()}`) {
   await new Promise((resolve) => setTimeout(resolve, 10));
 }
 
+async function command(threadId, id = `job_${Math.random()}`) {
+  jobs.push({ id, kind: "command", command: "name-now", threadId, projectId: "proj_1" });
+  await waitFor(() => jobs.state.replied.some((r) => r.id === id), `job ${id}`);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+}
+
 test("names a placeholder thread from its first prompt", async () => {
   await reset();
   threads.state.threads.set("thr_1", thread("thr_1", "agent"));
@@ -306,6 +312,47 @@ test("waits for evidence before naming", async () => {
   ];
   await event("thr_4");
   assert.equal(threads.state.renamed.length, 1);
+});
+
+test("names a short prompt when the person asks", async () => {
+  await reset();
+  threads.state.threads.set("thr_cmd", thread("thr_cmd", "agent"));
+  threads.state.events = [
+    { type: "message", data: { role: "user", text: "canvas panel crash resizing" } },
+  ];
+
+  await command("thr_cmd");
+
+  assert.deepEqual(threads.state.renamed, [
+    { id: "thr_cmd", title: "canvas panel crash resizing" },
+  ]);
+  assert.equal((await named("thr_cmd")).settled, 1);
+});
+
+test("names on the command with automatic renaming off", async () => {
+  await reset();
+  host.state.settings = { enabled: false, intervalSec: "15", maxWords: "4" };
+  threads.state.threads.set("thr_cmd_off", thread("thr_cmd_off", "agent"));
+  threads.state.events = [
+    { type: "message", data: { role: "user", text: "canvas panel crash resizing" } },
+  ];
+
+  await command("thr_cmd_off");
+
+  assert.deepEqual(threads.state.renamed, [
+    { id: "thr_cmd_off", title: "canvas panel crash resizing" },
+  ]);
+});
+
+test("leaves a titled thread alone on the command", async () => {
+  await reset();
+  threads.state.threads.set("thr_cmd_named", thread("thr_cmd_named", "canvas panel crash"));
+  threads.state.events = [{ type: "message", data: { role: "user", text: said } }];
+
+  await command("thr_cmd_named");
+
+  assert.equal(threads.state.renamed.length, 0);
+  assert.equal((await named("thr_cmd_named")).reason, "kept");
 });
 
 test("leaves a thread with a real name alone", async () => {

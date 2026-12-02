@@ -42,7 +42,8 @@ export function isFinalReason(reason) {
 
 /**
  * @param {{ currentTitle?: string, autoTitle?: string | null, goal?: string[],
- *   recent?: string[], prompt?: string, paths?: string[], maxWords?: number }} input
+ *   recent?: string[], prompt?: string, paths?: string[], maxWords?: number,
+ *   force?: boolean }} input
  * @returns {{ title: string | null, reason: NameReason }}
  */
 export function decideName(input) {
@@ -51,10 +52,11 @@ export function decideName(input) {
   if (input.autoTitle && currentTitle !== input.autoTitle) {
     return { title: null, reason: "kept" };
   }
-  // bb only titles a thread whose name is still the program's placeholder.
+  // Only a title that is still the program's placeholder is worth naming.
   // Kagan keeps any other title anyway, so asking would be a doomed host call.
   if (!isPlaceholder(currentTitle)) return { title: null, reason: "kept" };
-  if (!hasEnoughEvidence(input.prompt || "", input.paths || [])) {
+  // A person who asked for this thread by name overrides the evidence bar.
+  if (!input.force && !hasEnoughEvidence(input.prompt || "", input.paths || [])) {
     return { title: null, reason: "too-short" };
   }
   const proposal = proposeTitle({

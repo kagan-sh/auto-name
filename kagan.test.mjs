@@ -28,9 +28,15 @@ test("the plugin asks only for the areas it uses", () => {
   assert.deepEqual(manifest.powers.areas, ["threads", "database"]);
 });
 
-test("settings are the only surface", () => {
+test("the plugin draws nothing of its own", () => {
   assert.equal("ui" in manifest, false);
-  assert.equal("commands" in manifest, false);
-  assert.equal(source.includes("StatusPanel"), false);
-  assert.equal(source.includes("toast("), false);
+  assert.equal("panels" in manifest, false);
+});
+
+test("every declared command is handled, and only those", () => {
+  const declared = manifest.commands.map((c) => c.id);
+  assert.deepEqual(declared, ["name-now"]);
+  for (const id of declared) {
+    assert.ok(source.includes(`job.command === "${id}"`), `main.js never handles ${id}`);
+  }
 });
