@@ -1,13 +1,21 @@
-# Auto Name
+<h3 align="center">
+  <img src="docs/assets/logo.svg" width="80" alt="Auto Name" /><br />
+  Auto Name
+</h3>
 
-Keeps [kagan](https://kagan.sh) sidebar thread titles short and easy to recall.
-It scores candidate word sets from the prompt, changed paths, recent events,
-branch, and project — deterministically, with no model call — and names a
-thread once, as soon as the evidence is good enough.
+<p align="center">Thread titles for kagan, from the prompt and the files a thread changed.</p>
 
-Kagan keeps a title after the first rename, so this is a single shot per
-thread: a thread that already has a name (yours, or one this plugin wrote) is
-left alone.
+<p align="center">
+  <a href="#install">Install</a> · <a href="#usage">Guide</a> · <a href="https://kagan.sh">kagan.sh</a>
+</p>
+
+<p align="center">
+  <img src="docs/assets/demo.gif" alt="Auto Name in kagan" width="900" />
+</p>
+
+---
+
+Auto Name is a [kagan](https://kagan.sh) plugin. It replaces the program name in the sidebar with a short title. It reads the prompt, the changed files, the branch and the project. It uses no model and no network. The demo is a fixture scene, not a screen capture.
 
 ## Install
 
@@ -15,35 +23,41 @@ left alone.
 kg plugin install git:https://github.com/kagan-sh/auto-name@main
 ```
 
-Or from a local checkout:
+Approve **threads** and **database** when kagan asks.
 
-```sh
-kg plugin check .
-kg plugin install .
-```
+## Usage
 
-Approve **threads** and **database** in the window.
+| Control | Action |
+| --- | --- |
+| Rename threads automatically | Names each thread one time. On by default. |
+| Wait at least this many seconds between checks | Sets the interval: 15 to 120 seconds. |
+| Max words in a thread name | Sets the limit: 2, 3 or 4 words. |
+| Name this thread now | Names the shown thread from its menu. |
 
-## Use
+Automatic naming needs one of these: a prompt of five words, a slash command, or a changed file. A shorter prompt keeps the current title. **Name this thread now** skips this bar. It also works while automatic renaming is off.
 
-The plugin draws nothing. Settings → Auto Name is the only control:
+Kagan keeps a title after the first name. The plugin names a thread one time. A title that you set stays.
 
-- **Rename threads automatically**
-- **Wait at least this many seconds between checks**
-- **Max words in a thread name**
+## For agents
 
-While renaming is on, a thread still named after its program is renamed once,
-from the prompt and the files it changed. A title set in the window stays. A
-prompt of fewer than five words is not enough evidence, so that thread keeps
-its title until a longer prompt or a changed file arrives.
+Auto Name adds no tools and no skills. An agent does not need to call it. The plugin names a thread while the agent works, and it does not change that work.
 
-## Develop
+## Platforms
 
-```sh
-kg plugin check .
-kg plugin reload dev.kagan.auto-name
-node --test   # needs Node 22.5+ for node:sqlite in the tests
-npx -p typescript@5 tsc -p jsconfig.json   # needs the generated kagan.d.ts and gpui-kit.d.ts
-```
+| Platform | Result |
+| --- | --- |
+| macOS | Works |
+| Windows | Works |
+| Linux | Works |
 
-`PORT.md` records how this compares with bb's thread titling.
+The plugin runs no program and makes no system call. CI runs its tests on all three platforms.
+
+## Docs
+
+- [How a title is chosen](docs/design.md)
+- [Changelog](CHANGELOG.md)
+- [Security](SECURITY.md)
+
+## License
+
+MIT

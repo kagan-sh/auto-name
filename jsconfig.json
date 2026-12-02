@@ -1,4 +1,5 @@
 {
   "compilerOptions": { "checkJs": true, "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler", "noEmit": true },
-  "include": ["**/*.js", "*.d.ts"]
+  "include": ["**/*.js", "*.d.ts"],
+  "exclude": ["node_modules"]
 }

@@ -6,7 +6,7 @@
 import { cleanText, splitCommands } from "./text.js";
 import { isPlaceholder, pathHints, proposeTitle } from "./name.js";
 
-/** bb titles a prompt only when it carries this many words; with one shot we wait for the same. */
+/** A prompt this short is not evidence; a thread is named once, so the scorer waits for more. */
 export const MIN_EVIDENCE_WORDS = 5;
 
 /**
@@ -15,7 +15,7 @@ export const MIN_EVIDENCE_WORDS = 5;
  */
 
 /**
- * bb spends a title on a prompt of 5+ words, a command, or real changed files.
+ * A prompt of 5+ words, a command, or a changed file is enough to spend the one name on.
  * A one-word "continue" must keep the thread's current title.
  * @param {string} prompt what the person said
  * @param {string[]} [paths] files the thread changed
@@ -30,7 +30,7 @@ export function hasEnoughEvidence(prompt, paths = []) {
   return pathHints(paths || []).length > 0;
 }
 
-/** Kagan keeps a title after the first rename, and says so in this message (see PORT.md). */
+/** Kagan keeps a title after the first rename and says so in this message (see docs/design.md). */
 export function isKeptTitleError(error) {
   return /title is kept/i.test(String(error));
 }
@@ -42,7 +42,8 @@ export function isFinalReason(reason) {
 
 /**
  * @param {{ currentTitle?: string, autoTitle?: string | null, goal?: string[],
- *   recent?: string[], prompt?: string, paths?: string[], maxWords?: number }} input
+ *   recent?: string[], prompt?: string, paths?: string[], maxWords?: number,
+ *   force?: boolean }} input
  * @returns {{ title: string | null, reason: NameReason }}
  */
 export function decideName(input) {
@@ -51,10 +52,11 @@ export function decideName(input) {
   if (input.autoTitle && currentTitle !== input.autoTitle) {
     return { title: null, reason: "kept" };
   }
-  // bb only titles a thread whose name is still the program's placeholder.
+  // Only a title that is still the program's placeholder is worth naming.
   // Kagan keeps any other title anyway, so asking would be a doomed host call.
   if (!isPlaceholder(currentTitle)) return { title: null, reason: "kept" };
-  if (!hasEnoughEvidence(input.prompt || "", input.paths || [])) {
+  // A person who asked for this thread by name overrides the evidence bar.
+  if (!input.force && !hasEnoughEvidence(input.prompt || "", input.paths || [])) {
     return { title: null, reason: "too-short" };
   }
   const proposal = proposeTitle({

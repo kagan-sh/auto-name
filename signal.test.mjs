@@ -120,7 +120,7 @@ test("does not repeat a path it saw twice", async () => {
 test("reads the branch and folder only on a deep sweep", async () => {
   reset();
   threads.state.branch = "feat/canvas-panel-crash";
-  threads.state.path = "/Users/someone/projects/auto-name";
+  threads.state.path = "/work/auto-name";
 
   const soft = await signal.gatherSignal(thread);
   assert.ok(!soft.recent.join("\n").includes("canvas panel crash"));
@@ -134,7 +134,7 @@ test("reads the branch and folder only on a deep sweep", async () => {
 test("leaves a trunk branch and a generated folder out", async () => {
   reset();
   threads.state.branch = "main";
-  threads.state.path = "/Users/someone/.kagan/worktrees/thr_ab12cd34";
+  threads.state.path = "/data/worktrees/thr_ab12cd34";
 
   const deep = await signal.gatherSignal(thread, { deep: true });
 

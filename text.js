@@ -67,7 +67,7 @@ export function isUsefulLine(line) {
 }
 
 /**
- * bb titles the work a slash command is applied to, not the command token.
+ * A slash command names the work it is applied to, not the command token.
  * Commands lead a line; a path like `src/name.js` is not a command.
  * @param {string} text
  */

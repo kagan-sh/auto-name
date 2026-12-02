@@ -74,6 +74,12 @@ test("takes a file name as a hint, not a folder", () => {
   assert.deepEqual(pathHints(["src/index.ts"]), []);
 });
 
+test("reads a Windows path like a POSIX one", () => {
+  const windows = pathHints(["C:\\work\\auto-name\\src\\names.js"]);
+  assert.deepEqual(windows, pathHints(["work/auto-name/src/names.js"]));
+  assert.deepEqual(windows, ["names", "auto name"]);
+});
+
 test("knows a placeholder from a real name", () => {
   for (const title of ["", "agent", "claude", "new thread", "plugin", "kimi"]) {
     assert.ok(isPlaceholder(title), `${title} should be a placeholder`);

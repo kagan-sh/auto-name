@@ -141,6 +141,8 @@ let db;
 let jobs;
 /** @type {Record<string, any>} */
 let host;
+/** Every wait the plugin asked the host for, in order. */
+const sleeps = [];
 let stop = () => {};
 
 before(async () => {
@@ -159,13 +161,14 @@ before(async () => {
   let running = true;
   const cx = {
     spawn: (run) => void run(cx),
-    // The poll loop's short sleeps really wait; the 15s sweep timer parks,
-    // so a test never sees a sweep it did not ask for. A promise that never
-    // settles does not hold the event loop open.
-    sleep: (ms) =>
-      running && ms < 5000
+    // The 15s check interval parks, so a test never sees a sweep it did not ask
+    // for. A promise that never settles does not hold the event loop open.
+    sleep: (ms) => {
+      sleeps.push(ms);
+      return running && ms < 5000
         ? new Promise((resolve) => setTimeout(resolve, Math.min(ms, 5)))
-        : new Promise(() => {}),
+        : new Promise(() => {});
+    },
     timer: { every: () => null },
     notify: () => {},
   };
@@ -192,6 +195,7 @@ async function reset() {
   if (db.state.db) db.state.db.exec("DELETE FROM names; DELETE FROM meta;");
   jobs.state.replied.length = 0;
   jobs.state.failed.length = 0;
+  sleeps.length = 0;
   host.state.settings = { enabled: true, intervalSec: "15", maxWords: "4" };
 }
 
@@ -232,6 +236,12 @@ async function event(threadId, id = `job_${Math.random()}`) {
   await new Promise((resolve) => setTimeout(resolve, 10));
 }
 
+async function command(threadId, id = `job_${Math.random()}`) {
+  jobs.push({ id, kind: "command", command: "name-now", threadId, projectId: "proj_1" });
+  await waitFor(() => jobs.state.replied.some((r) => r.id === id), `job ${id}`);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+}
+
 test("names a placeholder thread from its first prompt", async () => {
   await reset();
   threads.state.threads.set("thr_1", thread("thr_1", "agent"));
@@ -243,6 +253,19 @@ test("names a placeholder thread from its first prompt", async () => {
   assert.deepEqual(threads.state.renamed, [{ id: "thr_1", title: "auto thread naming" }]);
   assert.equal((await named("thr_1")).settled, 1);
   assert.equal((await named("thr_1")).reason, "better");
+});
+
+test("names on work and never on a poll", async () => {
+  await reset();
+  threads.state.threads.set("thr_poll", thread("thr_poll", "agent"));
+  threads.state.events = [{ type: "message", data: { role: "user", text: said } }];
+
+  await event("thr_poll");
+  assert.deepEqual(threads.state.renamed, [{ id: "thr_poll", title: "auto thread naming" }]);
+
+  // Idle: the only wait the plugin asks for is the check interval.
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.deepEqual(sleeps.filter((ms) => ms < 5000), [], "a timer woke the plugin");
 });
 
 test("never names the same thread twice", async () => {
@@ -289,6 +312,47 @@ test("waits for evidence before naming", async () => {
   ];
   await event("thr_4");
   assert.equal(threads.state.renamed.length, 1);
+});
+
+test("names a short prompt when the person asks", async () => {
+  await reset();
+  threads.state.threads.set("thr_cmd", thread("thr_cmd", "agent"));
+  threads.state.events = [
+    { type: "message", data: { role: "user", text: "canvas panel crash resizing" } },
+  ];
+
+  await command("thr_cmd");
+
+  assert.deepEqual(threads.state.renamed, [
+    { id: "thr_cmd", title: "canvas panel crash resizing" },
+  ]);
+  assert.equal((await named("thr_cmd")).settled, 1);
+});
+
+test("names on the command with automatic renaming off", async () => {
+  await reset();
+  host.state.settings = { enabled: false, intervalSec: "15", maxWords: "4" };
+  threads.state.threads.set("thr_cmd_off", thread("thr_cmd_off", "agent"));
+  threads.state.events = [
+    { type: "message", data: { role: "user", text: "canvas panel crash resizing" } },
+  ];
+
+  await command("thr_cmd_off");
+
+  assert.deepEqual(threads.state.renamed, [
+    { id: "thr_cmd_off", title: "canvas panel crash resizing" },
+  ]);
+});
+
+test("leaves a titled thread alone on the command", async () => {
+  await reset();
+  threads.state.threads.set("thr_cmd_named", thread("thr_cmd_named", "canvas panel crash"));
+  threads.state.events = [{ type: "message", data: { role: "user", text: said } }];
+
+  await command("thr_cmd_named");
+
+  assert.equal(threads.state.renamed.length, 0);
+  assert.equal((await named("thr_cmd_named")).reason, "kept");
 });
 
 test("leaves a thread with a real name alone", async () => {

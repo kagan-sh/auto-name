@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Auto Name">
+  <title>Auto Name</title>
+  <rect width="64" height="64" rx="14" fill="#22262F"/>
+  <rect x="0.5" y="0.5" width="63" height="63" rx="13.5" fill="none" stroke="#FFFFFF" stroke-opacity=".08"/>
+  <rect x="14" y="18" width="36" height="4" rx="2" fill="#A7AFBF" fill-opacity=".5"/>
+  <rect x="14" y="30" width="26" height="4" rx="2" fill="#E5E9F0"/>
+  <rect x="14" y="42" width="16" height="4" rx="2" fill="#F0905F"/>
+</svg>

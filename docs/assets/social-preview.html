@@ -1,0 +1,48 @@
+<!doctype html>
+<!-- Builds docs/assets/social-preview.png at 1280x640, headless. -->
+<meta charset="utf-8" />
+<title>Auto Name social preview</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1280px; height: 640px; }
+  body {
+    background: #22262f;
+    color: #e5e9f0;
+    font: 28px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 0 96px;
+    position: relative;
+    overflow: hidden;
+  }
+  .glow {
+    position: absolute;
+    right: -160px;
+    top: -200px;
+    width: 720px;
+    height: 720px;
+    border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(240, 144, 95, 0.16), rgba(240, 144, 95, 0));
+  }
+  .head { display: flex; align-items: center; gap: 28px; }
+  .logo { width: 96px; height: 96px; }
+  h1 { margin: 0; font-size: 68px; font-weight: 600; letter-spacing: -0.02em; }
+  p { margin: 28px 0 0; color: #a7afbf; font-size: 30px; max-width: 900px; }
+  .foot { margin-top: 44px; display: flex; align-items: center; gap: 12px; color: #a7afbf; font-size: 22px; }
+  .dot { width: 5px; height: 5px; border-radius: 50%; background: #a7afbf; }
+  .site { color: #f0905f; }
+</style>
+<div class="glow"></div>
+<div class="head">
+  <svg class="logo" viewBox="0 0 64 64" role="img" aria-label="Auto Name">
+    <rect width="64" height="64" rx="14" fill="#2b3040" />
+    <rect x="0.5" y="0.5" width="63" height="63" rx="13.5" fill="none" stroke="#FFFFFF" stroke-opacity=".08" />
+    <rect x="14" y="18" width="36" height="4" rx="2" fill="#A7AFBF" fill-opacity=".5" />
+    <rect x="14" y="30" width="26" height="4" rx="2" fill="#E5E9F0" />
+    <rect x="14" y="42" width="16" height="4" rx="2" fill="#F0905F" />
+  </svg>
+  <h1>Auto Name</h1>
+</div>
+<p>Thread titles for kagan, from the prompt and the files a thread changed.</p>
+<div class="foot"><span>A plugin for kagan</span><span class="dot"></span><span class="site">kagan.sh</span></div>
