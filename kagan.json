@@ -8,6 +8,9 @@
   "powers": {
     "areas": ["threads", "database"]
   },
+  "ui": {
+    "settings": "Settings"
+  },
   "settings": {
     "enabled": {
       "type": "boolean",
@@ -21,13 +24,24 @@
       "default": "deterministic"
     },
     "provider": {
-      "type": "string",
-      "title": "Provider program for model mode (e.g. opencode, claude, codex, agy)",
+      "type": "select",
+      "title": "Provider program for model mode",
+      "options": ["opencode", "claude", "codex", "agy", "kimi"],
       "default": "opencode"
     },
     "model": {
-      "type": "string",
-      "title": "Model id for model mode (optional)",
+      "type": "select",
+      "title": "Model for model mode (default uses the provider's own default)",
+      "options": [
+        "opencode-go/deepseek-v4.1-flash",
+        "opencode/deepseek-v4.1-flash-free",
+        "opencode-go/claude-haiku-5-5",
+        "opencode-go/gemini-4-argon",
+        "opencode-go/mimo-v2.6-flash",
+        "opencode-go/qwen3.8-flash",
+        "ollama/flint:latest",
+        "default"
+      ],
       "default": "opencode-go/deepseek-v4.1-flash"
     },
     "scheduleHours": {

@@ -5,6 +5,8 @@
  * are the only controls.
  */
 import { View, div } from "gpui-kit";
+import { v_flex } from "gpui-base";
+import { KgButton } from "gpui-component";
 import { log, settings } from "kagan/host";
 import { next, reply, fail } from "kagan/jobs";
 import { get, list, rename, sidebar } from "kagan/threads";
@@ -143,6 +145,57 @@ export default class Plugin extends View {
 
   render() {
     return div();
+  }
+}
+
+/**
+ * Rendered below Auto Name's declared settings in kagan Settings so the person
+ * can trigger an immediate naming pass without waiting for the schedule.
+ */
+export class Settings extends View {
+  init(_props, cx) {
+    this.cx = cx;
+    this.busy = false;
+    this.status = "";
+  }
+
+  runNow() {
+    if (this.busy) return;
+    this.busy = true;
+    this.status = "Running naming pass…";
+    this.cx.notify();
+
+    this.cx.spawn(async () => {
+      try {
+        await ensureDb();
+        if (cfg().mode === "model") {
+          const { named, eligible } = await sweepWithModel({ force: true });
+          this.status =
+            eligible === 0
+              ? "No unnamed placeholder threads found."
+              : `Named ${named} of ${eligible} placeholder thread${eligible === 1 ? "" : "s"}.`;
+        } else {
+          const { named, seen } = await sweepAll({ force: true });
+          this.status = `Checked ${seen} thread${seen === 1 ? "" : "s"}, named ${named}.`;
+        }
+      } catch (error) {
+        log("warn", `settings run now: ${describe(error)}`);
+        this.status = `Failed: ${error instanceof Error ? error.message : String(error)}`;
+      } finally {
+        this.busy = false;
+        this.cx.notify();
+      }
+    });
+  }
+
+  render() {
+    const button = new KgButton("auto-name-run-now")
+      .label(this.busy ? "Running…" : "Run now")
+      .primary()
+      .compact()
+      .on_click(() => this.runNow());
+    const box = v_flex().gap_1().p_2().child(button);
+    return this.status ? box.child(div().child(this.status)) : box;
   }
 }
 

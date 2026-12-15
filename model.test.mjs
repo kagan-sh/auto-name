@@ -75,38 +75,48 @@ function reset() {
   threads.state.replyText = "{}";
 }
 
-test("builds a compact JSON prompt for a batch of threads", () => {
-  const prompt = model.buildBatchPrompt(
+test("builds a compact, redacted JSON prompt with opaque aliases instead of real thread IDs", () => {
+  const { prompt, aliasToId } = model.buildBatchPrompt(
     [
       {
-        threadId: "thr_1",
-        prompt: "review and refine auto name plugin using 5 qa agents",
+        threadId: "thr_secret_123",
+        prompt:
+          "review /Users/alice/client-x/repo with API_KEY=supersecret123 and sk-abcdefghijklmnopqrstuvwxyz and https://internal.example.com/a?tok=1 for alice@example.com on 10.0.1.5",
         recent: ["feat auto name"],
-        paths: ["auto-name/main.js"],
+        paths: ["/Users/alice/client-y/auto-name/main.js"],
       },
     ],
     4,
   );
-  assert.ok(prompt.includes("thr_1"));
+  assert.equal(aliasToId.get("t1"), "thr_secret_123");
+  assert.ok(prompt.includes('"id": "t1"'));
+  assert.ok(!prompt.includes("thr_secret_123"), "real threadId must not be exposed");
+  assert.ok(!prompt.includes("supersecret123"), "API key must be redacted");
+  assert.ok(!prompt.includes("sk-abcdefghijklmnopqrstuvwxyz"), "sk- token must be redacted");
+  assert.ok(!prompt.includes("alice@example.com"), "email must be redacted");
+  assert.ok(!prompt.includes("internal.example.com"), "URL must be redacted");
+  assert.ok(!prompt.includes("/Users/alice"), "home directory username must be redacted");
+  assert.ok(!prompt.includes("10.0.1.5"), "IP must be redacted");
   assert.ok(prompt.includes("auto-name/main.js"));
+  assert.ok(!prompt.includes("client-y"), "parent workspace path must be stripped");
   assert.ok(prompt.includes("2 to 4 words"));
 });
 
 test("parses plain, fenced, and prose-wrapped JSON and filters placeholders", () => {
   const fenced = model.parseModelTitles(
-    'Here are the titles:\n```json\n{"thr_1": "Auto-Name Plugin QA!", "thr_2": "Claude Code", "thr_3": null, "thr_4": "one two three four five"}\n```',
+    'Here are the titles:\n```json\n{"t1": "Auto-Name Plugin QA!", "t2": "Claude Code", "t3": null, "t4": "one two three four five"}\n```',
     3,
   );
-  assert.equal(fenced.get("thr_1"), "auto-name plugin qa");
-  assert.equal(fenced.has("thr_2"), false, "placeholder titles are rejected");
-  assert.equal(fenced.has("thr_3"), false);
-  assert.equal(fenced.get("thr_4"), "one two three");
+  assert.equal(fenced.get("t1"), "auto-name plugin qa");
+  assert.equal(fenced.has("t2"), false, "placeholder titles are rejected");
+  assert.equal(fenced.has("t3"), false);
+  assert.equal(fenced.get("t4"), "one two three");
   assert.equal(model.parseModelTitles("not json at all", 4).size, 0);
 });
 
-test("spawns a hidden ACP worker with provider and model and always cleans up", async () => {
+test("spawns a hidden ACP worker with provider and model and maps opaque aliases back", async () => {
   reset();
-  threads.state.replyText = JSON.stringify({ thr_1: "auto name plugin qa" });
+  threads.state.replyText = JSON.stringify({ t1: "auto name plugin qa" });
 
   const result = await model.proposeTitlesWithModel(
     [{ threadId: "thr_1", prompt: "review auto name plugin", recent: [], paths: [] }],

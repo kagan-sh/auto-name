@@ -28,8 +28,8 @@ test("the plugin asks only for the areas it uses", () => {
   assert.deepEqual(manifest.powers.areas, ["threads", "database"]);
 });
 
-test("the plugin draws nothing of its own", () => {
-  assert.equal("ui" in manifest, false);
+test("the plugin only exposes a Settings view and no panels", () => {
+  assert.deepEqual(manifest.ui, { settings: "Settings" });
   assert.equal("panels" in manifest, false);
 });
 
