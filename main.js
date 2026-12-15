@@ -9,9 +9,19 @@ import { log, settings } from "kagan/host";
 import { next, reply, fail } from "kagan/jobs";
 import { get, list, rename, sidebar } from "kagan/threads";
 import { MAX_WORDS } from "./text.js";
-import { decideName, isFinalReason, isKeptTitleError } from "./policy.js";
-import { ensureDb, loadState, readLastSweepAt, recordSweep, saveState } from "./store.js";
+import { isPlaceholder } from "./name.js";
+import { decideName, hasEnoughEvidence, isFinalReason, isKeptTitleError } from "./policy.js";
+import {
+  ensureDb,
+  loadState,
+  readLastModelSweepAt,
+  readLastSweepAt,
+  recordModelSweep,
+  recordSweep,
+  saveState,
+} from "./store.js";
 import { gatherSignal } from "./signal.js";
+import { MAX_BATCH_SIZE, proposeTitlesWithModel } from "./model.js";
 
 /** A failure as one log line, with the stack when the error has one. */
 function describe(error) {
@@ -19,8 +29,11 @@ function describe(error) {
 }
 
 /**
- * One queued piece of work: a sweep over every thread, or one thread by id.
- * @typedef {{ kind: "sweep" } | { kind: "thread", threadId: string }} Work
+ * One queued piece of work: a sweep over every thread, a model batch, or one thread by id.
+ * @typedef {{ kind: "sweep", force?: boolean }
+ *   | { kind: "model-sweep", force?: boolean }
+ *   | { kind: "model-thread", threadId: string, force?: boolean }
+ *   | { kind: "thread", threadId: string }} Work
  */
 
 /** @type {Work[]} */
@@ -100,15 +113,22 @@ export default class Plugin extends View {
 
     cx.spawn(async (cx) => {
       for (;;) {
+        const current = cfg();
         try {
-          if (cfg().enabled) {
+          if (current.enabled) {
             await ensureDb();
-            if (await dueForSweep()) enqueue({ kind: "sweep" });
+            if (current.mode === "model") {
+              if (await dueForModelSweep()) enqueue({ kind: "model-sweep" });
+            } else if (await dueForSweep()) {
+              enqueue({ kind: "sweep" });
+            }
           }
         } catch (error) {
           log("error", `sweep timer: ${describe(error)}`);
         }
-        await cx.sleep(cfg().intervalSec * 1000);
+        const waitSec =
+          current.mode === "model" ? Math.max(60, current.intervalSec) : current.intervalSec;
+        await cx.sleep(waitSec * 1000);
       }
     });
 
@@ -135,16 +155,31 @@ async function dispatchJob(job) {
 
   if (job.kind === "event") {
     const threadId = typeof job.threadId === "string" ? job.threadId : "";
-    if (threadId && cfg().enabled) enqueue({ kind: "thread", threadId });
+    const current = cfg();
+    // In model mode, threads are batched on the schedule rather than per-event.
+    if (threadId && current.enabled && current.mode === "deterministic") {
+      enqueue({ kind: "thread", threadId });
+    }
     return null;
   }
 
   if (job.kind === "command" && job.command === "name-now") {
     const threadId = typeof job.threadId === "string" ? job.threadId.trim() : "";
     if (!threadId) throw new Error("name-now requires a threadId");
+    if (cfg().mode === "model") {
+      // Model runs exceed the host's 10s command timeout, so queue and reply immediately.
+      enqueue({ kind: "model-thread", threadId, force: true });
+      return null;
+    }
     // The person asked, so the five-word bar and the setting do not apply.
     const outcome = await considerThread(threadId, { force: true });
     if (outcome === "failed") throw new Error(`Failed to name thread ${threadId}`);
+    return null;
+  }
+
+  if (job.kind === "command" && job.command === "name-all-now") {
+    if (cfg().mode === "model") enqueue({ kind: "model-sweep", force: true });
+    else enqueue({ kind: "sweep", force: true });
     return null;
   }
 
@@ -171,8 +206,32 @@ async function drain() {
 async function runBatch(batch) {
   /** @type {Set<string>} */
   const focus = new Set();
-  for (const w of batch) if (w.kind === "thread") focus.add(w.threadId);
-  const sweep = batch.some((w) => w.kind === "sweep");
+  /** @type {Set<string>} */
+  const modelFocus = new Set();
+  let sweep = false;
+  let forceSweep = false;
+  let modelSweep = false;
+  let forceModelSweep = false;
+
+  for (const w of batch) {
+    if (w.kind === "thread") focus.add(w.threadId);
+    if (w.kind === "model-thread") modelFocus.add(w.threadId);
+    if (w.kind === "sweep") {
+      sweep = true;
+      if (w.force) forceSweep = true;
+    }
+    if (w.kind === "model-sweep") {
+      modelSweep = true;
+      if (w.force) forceModelSweep = true;
+    }
+  }
+
+  if (modelFocus.size) {
+    await sweepWithModel({ threadIds: [...modelFocus], force: true });
+  }
+  if (modelSweep && (forceModelSweep || (await dueForModelSweep()))) {
+    await sweepWithModel({ force: forceModelSweep });
+  }
 
   if (focus.size && !sweep) {
     /** @type {Set<string>} */
@@ -189,15 +248,25 @@ async function runBatch(batch) {
     return;
   }
 
-  if (await dueForSweep()) await sweepAll();
+  if (sweep && (forceSweep || (await dueForSweep()))) {
+    await sweepAll({ force: forceSweep });
+  }
 }
 
 function cfg() {
   const s = settings() || {};
   const interval = typeof s.intervalSec === "boolean" ? NaN : Number(s.intervalSec);
   const maxWords = typeof s.maxWords === "boolean" ? NaN : Number(s.maxWords);
+  const scheduleHours = typeof s.scheduleHours === "boolean" ? NaN : Number(s.scheduleHours);
   return {
     enabled: s.enabled === undefined ? true : s.enabled === true,
+    mode: s.mode === "model" ? "model" : "deterministic",
+    provider: typeof s.provider === "string" && s.provider.trim() ? s.provider.trim() : "opencode",
+    model: typeof s.model === "string" ? s.model.trim() : "opencode-go/deepseek-v4.1-flash",
+    scheduleHours:
+      Number.isFinite(scheduleHours) && scheduleHours >= 1 && scheduleHours <= 168
+        ? Math.floor(scheduleHours)
+        : 3,
     intervalSec: Number.isFinite(interval) && interval >= 5 ? Math.floor(interval) : 45,
     maxWords:
       Number.isFinite(maxWords) &&
@@ -213,6 +282,10 @@ async function dueForSweep() {
   return Date.now() - (await readLastSweepAt()) >= cfg().intervalSec * 1000;
 }
 
+async function dueForModelSweep() {
+  return Date.now() - (await readLastModelSweepAt()) >= cfg().scheduleHours * 3600 * 1000;
+}
+
 /**
  * A thread the window lists: not hidden and not archived.
  * @param {{ visibility?: string, archivedAt?: number | null }} thread
@@ -222,13 +295,13 @@ function isListed(thread) {
 }
 
 /**
- * @param {{ skip?: Set<string> }} [opts]
+ * @param {{ skip?: Set<string>, force?: boolean }} [opts]
  * @returns {Promise<{ named: number, seen: number }>}
  */
 async function sweepAll(opts = {}) {
   let named = 0;
   let seen = 0;
-  if (!cfg().enabled) return { named, seen };
+  if (!cfg().enabled && !opts.force) return { named, seen };
 
   const listed = await visibleThreads();
   await recordSweep();
@@ -237,13 +310,118 @@ async function sweepAll(opts = {}) {
     if (opts.skip?.has(thread.id)) continue;
     seen++;
     try {
-      if ((await considerThread(thread.id)) === "named") named++;
+      if ((await considerThread(thread.id, { force: opts.force })) === "named") named++;
     } catch (error) {
       log("warn", `consider ${thread.id}: ${describe(error)}`);
     }
   }
   log("info", `sweep: named ${named}, seen ${seen}`);
   return { named, seen };
+}
+
+/**
+ * Run one batched model naming pass across either specific threads or all
+ * listed placeholder threads.
+ * @param {{ threadIds?: string[], force?: boolean }} [opts]
+ * @returns {Promise<{ named: number, eligible: number }>}
+ */
+async function sweepWithModel(opts = {}) {
+  const current = cfg();
+  if (!current.enabled && !opts.force) return { named: 0, eligible: 0 };
+
+  const targetIds = opts.threadIds
+    ? opts.threadIds
+    : (await visibleThreads()).map((t) => t.id);
+
+  /** @type {Array<{ thread: import("kagan/threads").Thread, item: import("./model.js").ModelThreadItem }>} */
+  const candidates = [];
+
+  for (const threadId of targetIds) {
+    if (!threadId) continue;
+    const state = await loadState(threadId);
+    if (state?.settled) continue;
+
+    let thread;
+    try {
+      thread = await get(threadId);
+    } catch (error) {
+      log("warn", `get ${threadId}: ${describe(error)}`);
+      continue;
+    }
+    if (!thread || typeof thread !== "object") continue;
+    if (!opts.force && !isListed(thread)) continue;
+
+    if (!isPlaceholder(thread.title)) {
+      await remember({ threadId, title: thread.title, reason: "kept" });
+      continue;
+    }
+
+    const signal = await gatherSignal(thread, { deep: true });
+    if (!opts.force && signal.eventsRead === false) continue;
+    if (!opts.force && !hasEnoughEvidence(signal.prompt, signal.paths)) continue;
+    if (!signal.prompt.trim() && !signal.paths.length && !signal.goal.length) continue;
+
+    candidates.push({
+      thread,
+      item: {
+        threadId,
+        prompt: signal.prompt || signal.goal.join("\n"),
+        recent: signal.recent,
+        paths: signal.paths,
+      },
+    });
+  }
+
+  let named = 0;
+  let allBatchesOk = true;
+  for (let i = 0; i < candidates.length; i += MAX_BATCH_SIZE) {
+    const chunk = candidates.slice(i, i + MAX_BATCH_SIZE);
+    let titles;
+    try {
+      titles = await proposeTitlesWithModel(
+        chunk.map((c) => c.item),
+        {
+          provider: current.provider,
+          model: current.model,
+          maxWords: current.maxWords,
+        },
+      );
+    } catch (error) {
+      allBatchesOk = false;
+      log("warn", `model sweep (${current.provider}): ${describe(error)}`);
+      break;
+    }
+
+    for (const { thread } of chunk) {
+      const proposed = titles.get(thread.id);
+      if (!proposed) continue;
+      const result = await serializeThread(thread.id, async () => {
+        const latest = await loadState(thread.id);
+        if (latest?.settled) return "skipped";
+        if (!opts.force && !cfg().enabled) return "skipped";
+        try {
+          await rename(thread.id, proposed);
+        } catch (error) {
+          if (isKeptTitleError(error)) {
+            await remember({ threadId: thread.id, title: thread.title, reason: "kept" });
+          } else {
+            log("warn", `rename ${thread.id} → “${proposed}”: ${describe(error)}`);
+          }
+          return "skipped";
+        }
+        await remember({ threadId: thread.id, title: proposed, reason: "model" });
+        log("info", `named ${thread.id}: “${thread.title}” → “${proposed}” (model)`);
+        return "named";
+      });
+      if (result === "named") named++;
+    }
+  }
+
+  if (!opts.threadIds && allBatchesOk) {
+    await recordModelSweep();
+  }
+  log("info", `model sweep: named ${named}, eligible ${candidates.length}`);
+  return { named, eligible: candidates.length };
 }
 
 /**

@@ -86,6 +86,29 @@ async function readChanges(thread, opts) {
 }
 
 /**
+ * Merge earliest and newest event windows in chronological order without duplicates.
+ * @param {import("kagan/threads").Event[]} head
+ * @param {import("kagan/threads").Event[]} tailDesc
+ */
+function mergeEventWindows(head, tailDesc) {
+  const tail = tailDesc.slice().reverse();
+  if (!head.length) return tail;
+  const hasSeq =
+    head.some((e) => e && typeof e.seq === "number") &&
+    tail.some((e) => e && typeof e.seq === "number");
+  if (!hasSeq) {
+    // Test stubs without seq: avoid duplicating identical references/events.
+    return tail.length >= head.length ? tail : head;
+  }
+  /** @type {Map<number, import("kagan/threads").Event>} */
+  const bySeq = new Map();
+  for (const ev of [...head, ...tail]) {
+    if (ev && typeof ev === "object" && typeof ev.seq === "number") bySeq.set(ev.seq, ev);
+  }
+  return [...bySeq.entries()].sort((a, b) => a[0] - b[0]).map(([, ev]) => ev);
+}
+
+/**
  * The opening lines are the goal, the rest is the latest state.
  * @param {import("kagan/threads").Thread} thread
  * @param {{ deep?: boolean }} opts
@@ -101,11 +124,21 @@ async function readSaid(thread, opts) {
   const paths = [];
   let ok = false;
   try {
-    // Newest first — cheap slice for latest state; reverse for chronological order.
-    const logEvents = await events(thread.id, { limit: opts.deep ? 100 : 40, order: "desc" });
-    if (Array.isArray(logEvents)) {
+    // Read newest events for latest state, plus earliest events on deep reads so
+    // the opening prompt is never lost on long threads.
+    const tailDesc = await events(thread.id, { limit: opts.deep ? 100 : 40, order: "desc" });
+    let head = [];
+    if (opts.deep && Array.isArray(tailDesc) && tailDesc.length >= 25) {
+      try {
+        const earliest = await events(thread.id, { limit: 25, order: "asc" });
+        if (Array.isArray(earliest)) head = earliest;
+      } catch (error) {
+        log("debug", `events head ${thread.id}: ${error}`);
+      }
+    }
+    if (Array.isArray(tailDesc)) {
       ok = true;
-      for (const ev of logEvents.slice().reverse()) {
+      for (const ev of mergeEventWindows(head, tailDesc)) {
         if (!ev || typeof ev !== "object") continue;
         const data =
           ev.data && typeof ev.data === "object"

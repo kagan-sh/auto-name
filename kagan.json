@@ -4,7 +4,7 @@
   "version": "0.6.0",
   "kagan": ">=0.5.0",
   "entry": "main.js",
-  "instructions": "Names a thread once, from its prompt and the files it changed. Deterministic, no model. Kagan keeps a title after the first name, so a thread with a title is left alone. Settings and the thread menu's Name this thread now are the only controls.",
+  "instructions": "Names placeholder threads once, either deterministically from the prompt and changed files or on a schedule using a chosen ACP provider and model. Kagan keeps a title after the first name, so titled threads are left alone.",
   "powers": {
     "areas": ["threads", "database"]
   },
@@ -13,6 +13,28 @@
       "type": "boolean",
       "title": "Rename threads automatically",
       "default": true
+    },
+    "mode": {
+      "type": "select",
+      "title": "How to generate thread names",
+      "options": ["deterministic", "model"],
+      "default": "deterministic"
+    },
+    "provider": {
+      "type": "string",
+      "title": "Provider program for model mode (e.g. opencode, claude, codex, agy)",
+      "default": "opencode"
+    },
+    "model": {
+      "type": "string",
+      "title": "Model id for model mode (optional)",
+      "default": "opencode-go/deepseek-v4.1-flash"
+    },
+    "scheduleHours": {
+      "type": "select",
+      "title": "Hours between scheduled model rename runs",
+      "options": ["1", "2", "3", "6", "12", "24"],
+      "default": "3"
     },
     "intervalSec": {
       "type": "select",
@@ -34,6 +56,12 @@
       "description": "Names this thread from its prompt and changed files, even when the prompt is short",
       "when": "thread",
       "menu": true
+    },
+    {
+      "id": "name-all-now",
+      "title": "Name unnamed threads now",
+      "description": "Runs one naming pass across all unnamed placeholder threads using the active mode",
+      "when": "always"
     }
   ],
   "events": [

@@ -30,9 +30,14 @@ Approve **threads** and **database** when kagan asks.
 | Control | Action |
 | --- | --- |
 | Rename threads automatically | Names each thread one time. On by default. |
-| Wait at least this many seconds between checks | Sets the interval: 15 to 120 seconds. |
+| How to generate thread names | `deterministic` (local scorer, zero model calls) or `model` (batched via chosen ACP provider/model). |
+| Provider program for model mode | ACP program to run (e.g. `opencode`, `claude`, `codex`, `agy`). |
+| Model id for model mode | Optional model id passed to the provider (e.g. `opencode-go/deepseek-v4.1-flash`). |
+| Hours between scheduled model rename runs | Schedule interval in `model` mode: 1 to 24 hours. |
+| Wait at least this many seconds between checks | Check interval in `deterministic` mode: 15 to 120 seconds. |
 | Max words in a thread name | Sets the limit: 2, 3 or 4 words. |
 | Name this thread now | Names the shown thread from its menu. |
+| Name unnamed threads now | Runs one naming pass across all unnamed placeholder threads now. |
 
 Automatic naming needs one of these: a prompt of five words (with informative terms), a work slash command, or a meaningful changed file. A shorter prompt keeps the current title. **Name this thread now** skips this bar. It also works while automatic renaming is off.
 

@@ -79,6 +79,8 @@ export const state = {
   files: [],
   events: [],
   renamed: [],
+  spawned: [],
+  workerReply: "{}",
   renameError: null,
   sidebarError: null,
 };
@@ -88,6 +90,13 @@ export async function get(id) {
   return { ...thread };
 }
 export async function list() { return [...state.threads.values()]; }
+export async function spawn(opts) {
+  state.spawned.push(opts);
+  return { id: "thr_model_worker" };
+}
+export async function wait() { return "waiting"; }
+export async function stop() {}
+export async function remove() {}
 export async function rename(id, title) {
   if (state.renameError) throw new Error(state.renameError);
   const thread = state.threads.get(id);
@@ -102,6 +111,9 @@ export function sidebar() {
 }
 export async function changes() { return { files: state.files }; }
 export async function events(id, opts) {
+  if (id === "thr_model_worker") {
+    return [{ seq: 1, type: "message", data: { role: "assistant", text: state.workerReply } }];
+  }
   return opts && opts.order === "desc" ? [...state.events].reverse() : [...state.events];
 }
 export async function environment() { return { branch: null, path: null }; }
@@ -190,13 +202,23 @@ async function reset() {
   threads.state.files = [];
   threads.state.events = [];
   threads.state.renamed.length = 0;
+  threads.state.spawned.length = 0;
+  threads.state.workerReply = "{}";
   threads.state.renameError = null;
   threads.state.sidebarError = null;
   if (db.state.db) db.state.db.exec("DELETE FROM names; DELETE FROM meta;");
   jobs.state.replied.length = 0;
   jobs.state.failed.length = 0;
   sleeps.length = 0;
-  host.state.settings = { enabled: true, intervalSec: "15", maxWords: "4" };
+  host.state.settings = {
+    enabled: true,
+    mode: "deterministic",
+    provider: "opencode",
+    model: "opencode-go/deepseek-v4.1-flash",
+    scheduleHours: "3",
+    intervalSec: "15",
+    maxWords: "4",
+  };
 }
 
 /** The stored naming state for a thread. */
@@ -507,4 +529,39 @@ test("serializes concurrent event and name-now without double-renaming", async (
   assert.equal(threads.state.renamed.length, 1);
   assert.equal((await named("thr_race")).reason, "better");
   assert.equal((await named("thr_race")).settled, 1);
+});
+
+test("model mode batches unnamed threads on name-all-now and skips per-event runs", async () => {
+  await reset();
+  host.state.settings = {
+    enabled: true,
+    mode: "model",
+    provider: "opencode",
+    model: "opencode-go/deepseek-v4.1-flash",
+    scheduleHours: "3",
+    intervalSec: "15",
+    maxWords: "4",
+  };
+  threads.state.threads.set("thr_m1", thread("thr_m1", "Antigravity CLI"));
+  threads.state.threads.set("thr_m2", thread("thr_m2", "OpenCode"));
+  threads.state.events = [{ type: "message", data: { role: "user", text: said } }];
+  threads.state.workerReply = JSON.stringify({
+    thr_m1: "auto name plugin review",
+    thr_m2: "sidebar thread naming",
+  });
+
+  // Thread events do not invoke the model per turn.
+  await event("thr_m1");
+  assert.equal(threads.state.spawned.length, 0);
+  assert.equal(threads.state.renamed.length, 0);
+
+  // Manual batch command renames all eligible placeholders in one worker call.
+  jobs.push({ id: "job_all_model", kind: "command", command: "name-all-now" });
+  await waitFor(() => threads.state.renamed.length === 2, "model batch rename");
+  assert.equal(threads.state.spawned.length, 1);
+  assert.deepEqual(threads.state.renamed, [
+    { id: "thr_m1", title: "auto name plugin review" },
+    { id: "thr_m2", title: "sidebar thread naming" },
+  ]);
+  assert.equal((await named("thr_m1")).reason, "model");
 });

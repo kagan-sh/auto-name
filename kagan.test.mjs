@@ -35,7 +35,7 @@ test("the plugin draws nothing of its own", () => {
 
 test("every declared command is handled, and only those", () => {
   const declared = manifest.commands.map((c) => c.id);
-  assert.deepEqual(declared, ["name-now"]);
+  assert.deepEqual(declared, ["name-now", "name-all-now"]);
   for (const id of declared) {
     assert.ok(source.includes(`job.command === "${id}"`), `main.js never handles ${id}`);
   }

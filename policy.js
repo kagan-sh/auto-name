@@ -23,7 +23,7 @@ const UTILITY_COMMAND = new Set([
 
 /**
  * Why a thread kept its title, or why it was named.
- * @typedef {import("./name.js").ProposalReason | "too-short" | "kept"} NameReason
+ * @typedef {import("./name.js").ProposalReason | "too-short" | "kept" | "model"} NameReason
  */
 
 /**

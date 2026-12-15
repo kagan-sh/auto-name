@@ -108,16 +108,44 @@ export async function saveState({ threadId, title, reason, settled }) {
  * @returns {Promise<number>}
  */
 export async function readLastSweepAt() {
+  return readMetaNumber("last_sweep_at");
+}
+
+export async function recordSweep() {
+  await writeMeta("last_sweep_at", String(Date.now()));
+}
+
+/**
+ * When the last scheduled model batch sweep succeeded.
+ * @returns {Promise<number>}
+ */
+export async function readLastModelSweepAt() {
+  return readMetaNumber("last_model_sweep_at");
+}
+
+export async function recordModelSweep() {
+  await writeMeta("last_model_sweep_at", String(Date.now()));
+}
+
+/**
+ * @param {string} key
+ * @returns {Promise<number>}
+ */
+async function readMetaNumber(key) {
   await ensureDb();
-  const rows = await query("SELECT value FROM meta WHERE key = ?", ["last_sweep_at"]);
+  const rows = await query("SELECT value FROM meta WHERE key = ?", [key]);
   const at = Number(rows[0]?.value || 0);
   return Number.isFinite(at) ? at : 0;
 }
 
-export async function recordSweep() {
+/**
+ * @param {string} key
+ * @param {string} value
+ */
+async function writeMeta(key, value) {
   await ensureDb();
   await dbRun(
     "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    ["last_sweep_at", String(Date.now())],
+    [key, value],
   );
 }
