@@ -81,8 +81,38 @@ function oldDatabase() {
   return db;
 }
 
-test("keeps the migration text 0.2 already stored", () => {
-  assert.deepEqual(store.MIGRATIONS.slice(0, STORED_BY_0_2.length), STORED_BY_0_2);
+/** All shipped migrations frozen byte-for-byte so a reformat never breaks upgrades. */
+const SHIPPED_MIGRATIONS = [
+  ...STORED_BY_0_2,
+  `ALTER TABLE names ADD COLUMN settled INTEGER NOT NULL DEFAULT 0`,
+  `CREATE TABLE names_v4 (
+    thread_id TEXT PRIMARY KEY,
+    auto_title TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    renamed_at INTEGER NOT NULL,
+    settled INTEGER NOT NULL DEFAULT 0
+  );
+  INSERT INTO names_v4 (thread_id, auto_title, reason, renamed_at, settled)
+    SELECT thread_id, auto_title, reason, renamed_at, settled FROM names;
+  DROP TABLE names;
+  ALTER TABLE names_v4 RENAME TO names`,
+];
+
+test("keeps all shipped migration text byte-for-byte", () => {
+  assert.deepEqual(store.MIGRATIONS.slice(0, SHIPPED_MIGRATIONS.length), SHIPPED_MIGRATIONS);
+});
+
+test("parameterizes SQL values with quotes safely", async () => {
+  const trickyId = "thr_' OR 1=1 --";
+  await store.saveState({
+    threadId: trickyId,
+    title: "user's canvas panel",
+    reason: "better",
+    settled: true,
+  });
+  const row = await store.loadState(trickyId);
+  assert.equal(row.title, "user's canvas panel");
+  assert.equal(row.settled, true);
 });
 
 test("remembers a name and settles the thread", async () => {

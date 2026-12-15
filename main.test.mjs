@@ -465,3 +465,46 @@ test("replies to a disabled event job without doing anything", async () => {
   assert.deepEqual(jobs.state.replied, [{ id: "job_quiet", value: null }]);
   assert.equal(threads.state.renamed.length, 0);
 });
+
+test("treats non-boolean enabled setting as off rather than failing open", async () => {
+  await reset();
+  host.state.settings = { enabled: "false", intervalSec: "15", maxWords: "4" };
+  threads.state.threads.set("thr_str_false", thread("thr_str_false", "agent"));
+  threads.state.events = [{ type: "message", data: { role: "user", text: said } }];
+
+  await event("thr_str_false");
+
+  assert.equal(threads.state.renamed.length, 0);
+});
+
+test("fails name-now job when threadId is missing or rename fails", async () => {
+  await reset();
+  jobs.push({ id: "job_missing_id", kind: "command", command: "name-now", threadId: "" });
+  await waitFor(() => jobs.state.failed.some((f) => f.id === "job_missing_id"), "missing id failure");
+
+  threads.state.threads.set("thr_fail_cmd", thread("thr_fail_cmd", "agent"));
+  threads.state.events = [{ type: "message", data: { role: "user", text: said } }];
+  threads.state.renameError = "database busy";
+  jobs.push({ id: "job_fail_rename", kind: "command", command: "name-now", threadId: "thr_fail_cmd" });
+  await waitFor(() => jobs.state.failed.some((f) => f.id === "job_fail_rename"), "rename failure");
+});
+
+test("serializes concurrent event and name-now without double-renaming", async () => {
+  await reset();
+  threads.state.threads.set("thr_race", thread("thr_race", "Antigravity CLI"));
+  threads.state.events = [{ type: "message", data: { role: "user", text: said } }];
+
+  jobs.push({ id: "job_ev_race", kind: "event", threadId: "thr_race", type: "thread.idle" });
+  jobs.push({ id: "job_cmd_race", kind: "command", command: "name-now", threadId: "thr_race" });
+  await waitFor(
+    () =>
+      jobs.state.replied.some((r) => r.id === "job_ev_race") &&
+      jobs.state.replied.some((r) => r.id === "job_cmd_race"),
+    "both jobs to reply",
+  );
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(threads.state.renamed.length, 1);
+  assert.equal((await named("thr_race")).reason, "better");
+  assert.equal((await named("thr_race")).settled, 1);
+});

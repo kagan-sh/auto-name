@@ -25,12 +25,14 @@ const STOP = new Set(
   keep keeps keeping
   code codes line lines error errors
   output input result results test tests todo something anything everything
-  working work works worked available based overall latest state given moment
+  working work works worked overall latest state given moment
   clearer shorter easier quickly recall words word set sets available
-  periodically refresh refreshes refreshing sidebar those those must
-  efficient clever deterministic techniques technique based
+  periodically refresh refreshes refreshing sidebar
+  efficient clever deterministic techniques technique
   agent agents claude codex cursor kimi model models prompt prompts
-  truncated hidden expand review ctrl lines seconds ms json true false null
+  bash zsh fish pwsh powershell
+  http https www
+  truncated hidden expand review ctrl seconds ms json true false null
   kagan kg gpui personal caution folder folders worktree worktrees
   environment environments users user home tmp temp var private
   library application support contents macos
@@ -38,23 +40,64 @@ const STOP = new Set(
 );
 
 const NOISE_LINE =
-  /^(?:\s*[❯$›>]\s|\s*…|\s*\.\.\.|Grepped|Read |Edited |Wrote |Running |Thinking|Waiting|Tool |Bash |Shell |function_calls)/i;
+  /^(?:\s*[❯$›]\s|\s*…|\s*\.\.\.|(?:Grepped|Read|Edited|Wrote)\s+\S*(?:[/\\.]\S+|\s*$)|(?:Running|Thinking|Waiting|Tool|Bash|Shell)\b(?:\s*[:(…]|\s*$)|function_calls\b|\s*at\s+(?:[A-Za-z_$][\w$.<>]*\s+\([^)]+:\d+(?::\d+)?\)|\S+:\d+:\d+)|\s*\|?(?:\s*:?-+:?\s*\|)+)/;
 
 /** Keep these hyphen compounds instead of splitting (STOP would eat "in"). */
 const COMPOUND = new Set(["in-app", "end-to-end", "full-stack", "open-source", "real-time"]);
 
-const COMMAND_LINE = /^\s*[/$]([a-z][a-z0-9-]{1,30})\b/i;
+/** Leading slash command followed by whitespace or end-of-line (never a path like /Users/... or /main.js). */
+const COMMAND_LINE = /^\s*\/([a-z][a-z0-9-]{1,30})(?=\s|$)/i;
+
+/** Known source/config file extensions whose basename can be extracted from prose. */
+const DOTTED_FILE =
+  /^([a-z][a-z0-9_-]*)(?:\.(?:test|spec|d))?\.(?:js|mjs|cjs|ts|tsx|jsx|rs|py|go|rb|java|kt|swift|c|cc|cpp|h|hpp|cs|css|scss|html|json|yaml|yml|toml|md|sql|sh|zsh|bash|txt)$/i;
+
+/** Sentinel inserted where a generated id was removed so runs break across it. */
+const BOUNDARY = "\u0001";
 
 /**
+ * Strip ECMA-48 ANSI/OSC escape sequences and normalize line endings and spaces.
  * @param {string} text
  */
 export function cleanText(text) {
   return String(text || "")
-    .replace(/\u001b\[[0-9;]*[a-zA-Z]/g, "")
-    .replace(/\r/g, "\n")
+    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "")
+    .replace(/\u009d[^\u0007\u009c]*(?:\u0007|\u009c)/g, "")
+    .replace(/(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\u001b[@-Z\\-_]/g, "")
+    .replace(/\r\n?/g, "\n")
     .replace(/[^\S\n]+/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+/**
+ * Remove fenced code blocks (including unclosed fences), markdown link targets,
+ * URLs, and CLI flags before scoring.
+ * @param {string} text
+ */
+export function stripCodeAndNoise(text) {
+  const lines = cleanText(text).split("\n");
+  /** @type {string[]} */
+  const kept = [];
+  /** @type {string | null} */
+  let fence = null;
+  for (const line of lines) {
+    const m = line.match(/^\s*(`{3,}|~{3,})/);
+    if (m) {
+      if (!fence) fence = m[1][0];
+      else if (m[1][0] === fence) fence = null;
+      continue;
+    }
+    if (fence) continue;
+    kept.push(
+      line
+        .replace(/\[([^\]]+)\]\((?:https?:\/\/|www\.|\/|\.\.?\/)[^)]+\)/g, "$1")
+        .replace(/https?:\/\/\S+|www\.\S+/gi, " ")
+        .replace(/(^|\s)--[a-z0-9][a-z0-9-]*(?:=\S+)?/gi, "$1"),
+    );
+  }
+  return kept.join("\n").trim();
 }
 
 /**
@@ -63,12 +106,12 @@ export function cleanText(text) {
  */
 export function isUsefulLine(line) {
   const t = line.trim();
-  return t.length >= 8 && t.length < 240 && !NOISE_LINE.test(t);
+  return t.length >= 8 && !NOISE_LINE.test(t);
 }
 
 /**
  * A slash command names the work it is applied to, not the command token.
- * Commands lead a line; a path like `src/name.js` is not a command.
+ * Commands lead a line; a path like `src/name.js` or `/Users/alice` is not a command.
  * @param {string} text
  */
 export function splitCommands(text) {
@@ -108,36 +151,64 @@ export function isKeptWord(word) {
 const GENERATED = /^(thr_|env_|dev\.)|^[0-9a-f]{8,}$/i;
 
 /**
- * @param {string} word
- */
-function endsARun(word) {
-  return STOP.has(word) || GENERATED.test(word);
-}
-
-/**
- * Split text into the words a title can be built from, in order.
- * One pipeline for tokens, runs and file names.
+ * Split text into raw lowercase tokens, preserving stop words and generated-id
+ * boundaries so `contentRuns` can break runs accurately.
  * @param {string} text
  * @returns {string[]}
  */
-function splitWords(text) {
-  let lowered = cleanText(text).toLowerCase().replace(/['’]/g, "");
+function rawWords(text) {
+  let prepared = cleanText(text)
+    .replace(/\[([^\]]+)\]\((?:https?:\/\/|www\.|\/|\.\.?\/)[^)]+\)/g, "$1")
+    .replace(/https?:\/\/\S+|www\.\S+/gi, ` ${BOUNDARY} `)
+    .replace(/(^|\s)--[a-z0-9][a-z0-9-]*(?:=\S+)?/gi, "$1")
+    // Replace full generated IDs before splitting on `_` or `-` so `thr_1a2b` never leaks `1a2b`.
+    .replace(/\b(?:thr|env)[_-][a-z0-9]+\b/gi, ` ${BOUNDARY} `)
+    .replace(/\bdev\.[a-z0-9_.-]+\b/gi, ` ${BOUNDARY} `)
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, ` ${BOUNDARY} `)
+    .replace(/\b[0-9a-f]{8,}\b/gi, ` ${BOUNDARY} `)
+    // Split camelCase / PascalCase before lowercasing.
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    // Normalize Latin diacritics (e.g. café → cafe, problème → probleme).
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    // Strip possessive `'s` before dropping apostrophes.
+    .replace(/([a-z0-9])['’]s\b/gi, "$1")
+    .replace(/['’]/g, "")
+    .toLowerCase();
+
   for (const c of COMPOUND) {
-    lowered = lowered.split(c).join(c.replace(/-/g, "\u0000"));
+    prepared = prepared.split(c).join(c.replace(/-/g, "\u0000"));
   }
-  return lowered
+
+  /** @type {string[]} */
+  const out = [];
+  for (const part of prepared
     .replace(/[-_]+/g, " ")
     .replace(/\u0000/g, "-")
-    .split(/[^a-z0-9.+#-]+/i)
-    .map((w) => w.replace(/^[^a-z0-9]+|[^a-z0-9]+$/gi, ""))
-    .filter((w) => isKeptWord(w.replace(/-/g, "")));
+    .split(/[^a-z0-9.+#\u0001-]+/i)) {
+    if (!part) continue;
+    if (part === BOUNDARY) {
+      out.push(BOUNDARY);
+      continue;
+    }
+    const trimmed = part.replace(/^[^a-z0-9]+|[^a-z0-9+#]+$/gi, "");
+    if (!trimmed) continue;
+    const dotted = trimmed.match(DOTTED_FILE);
+    if (dotted) {
+      out.push(dotted[1]);
+      continue;
+    }
+    out.push(trimmed);
+  }
+  return out;
 }
 
 /**
  * @param {string} text
  */
 export function tokens(text) {
-  return splitWords(text);
+  return rawWords(text).filter((w) => w !== BOUNDARY && isKeptWord(w.replace(/-/g, "")));
 }
 
 /**
@@ -146,11 +217,28 @@ export function tokens(text) {
  * @param {string} w
  */
 export function stem(w) {
-  const base = w.replace(/[-_]+/g, "");
-  if (base.length <= 4) return base;
-  return base.replace(/(ing|tion|ments|ment|ers|ies|ied|ed|es|s)$/i, (m) =>
-    m === "ies" || m === "ied" ? "y" : "",
-  );
+  let base = String(w || "").toLowerCase().replace(/[-_]+/g, "");
+  if (base.length <= 3) return base;
+  if (base.length > 4 && /(?:ies|ied)$/.test(base)) {
+    return base.slice(0, -3) + "y";
+  }
+  if (base.length > 4 && /(?:s|x|z|ch|sh)es$/.test(base)) {
+    base = base.slice(0, -2);
+  } else if (base.length >= 4 && /s$/.test(base) && !/(?:ss|us|as|sis|xis)$/.test(base)) {
+    base = base.slice(0, -1);
+  }
+  if (base.length > 5 && /ing$/.test(base)) {
+    base = base.slice(0, -3);
+  } else if (base.length > 4 && /ed$/.test(base)) {
+    base = base.slice(0, -2);
+  } else if (base.length > 4 && /er$/.test(base)) {
+    base = base.slice(0, -2);
+  } else if (base.length > 6 && /ment$/.test(base)) {
+    base = base.slice(0, -4);
+  } else if (base.length >= 4 && /e$/.test(base) && !/ee$/.test(base)) {
+    base = base.slice(0, -1);
+  }
+  return base;
 }
 
 /**
@@ -197,8 +285,8 @@ export function contentRuns(text) {
   for (const line of cleanText(text).split("\n")) {
     /** @type {string[]} */
     let cur = [];
-    for (const word of splitWords(line)) {
-      if (endsARun(word)) {
+    for (const word of rawWords(line)) {
+      if (word === BOUNDARY || STOP.has(word) || GENERATED.test(word) || !isKeptWord(word.replace(/-/g, ""))) {
         if (cur.length) runs.push(cur);
         cur = [];
         continue;

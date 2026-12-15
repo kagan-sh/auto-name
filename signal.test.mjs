@@ -78,23 +78,28 @@ test("keeps only what was said out of the evidence", async () => {
   reset();
   threads.state.events = [
     { type: "message", data: { role: "user", text: "fix the canvas panel crash" } },
-    { type: "tool", data: { name: "bash" } },
+    { type: "tool", data: { name: "web_search" } },
     { type: "file.changed", data: { path: "canvas/panel.js" } },
-    { type: "notice", data: { severity: "info", text: "rebuilding the panel" } },
+    { type: "notice", data: { severity: "info", text: "Turn hooks are off: follows spinner" } },
   ];
 
   const got = await signal.gatherSignal(thread);
 
   assert.equal(got.prompt, "fix the canvas panel crash");
   assert.ok(got.goal.includes("fix the canvas panel crash"));
-  assert.ok(got.goal.includes("rebuilding the panel"), "a notice is evidence, not a prompt");
+  assert.ok(!got.goal.some((l) => l.includes("Turn hooks")), "host notices must not enter goal");
+  assert.ok(!got.goal.includes("web_search"), "tool names must not enter goal");
+  assert.ok(!got.goal.includes("canvas/panel.js"), "raw file paths must not enter goal");
   assert.deepEqual(got.paths, ["canvas/panel.js"]);
+  assert.equal(got.eventsRead, true);
 });
 
-test("does not take an agent's message for the person's prompt", async () => {
+test("does not take an agent's or role-less message for the person's prompt", async () => {
   reset();
   threads.state.events = [
     { type: "message", data: { role: "assistant", text: "I will look at the canvas panel" } },
+    { type: "message", data: { text: "System prompt without role" } },
+    null,
     { type: "message", data: { role: "user", text: "fix the canvas panel crash" } },
   ];
 
@@ -102,13 +107,15 @@ test("does not take an agent's message for the person's prompt", async () => {
 
   assert.equal(got.prompt, "fix the canvas panel crash");
   assert.ok(!got.goal.includes("I will look at the canvas panel"));
+  assert.ok(!got.goal.includes("System prompt without role"));
 });
 
-test("does not repeat a path it saw twice", async () => {
+test("does not repeat a path it saw twice across POSIX and Windows forms", async () => {
   reset();
   threads.state.files = [
-    { path: "canvas/panel.js" },
-    { path: "canvas/panel.js", oldPath: "canvas/old.js" },
+    { path: "canvas\\panel.js" },
+    null,
+    { path: "./canvas/panel.js", oldPath: "canvas/old.js" },
   ];
   threads.state.events = [{ type: "file.changed", data: { path: "canvas/panel.js" } }];
 
@@ -133,34 +140,37 @@ test("reads the branch and folder only on a deep sweep", async () => {
 
 test("leaves a trunk branch and a generated folder out", async () => {
   reset();
-  threads.state.branch = "main";
+  threads.state.branch = "refs/heads/development";
   threads.state.path = "/data/worktrees/thr_ab12cd34";
 
   const deep = await signal.gatherSignal(thread, { deep: true });
 
   const lines = deep.recent.join("\n");
-  assert.ok(!lines.includes("main"));
+  assert.ok(!lines.includes("development"));
   assert.ok(!lines.includes("thr"));
 });
 
-test("reads a question's answer as evidence", async () => {
+test("reads a question's answer as evidence and ignores declined questions", async () => {
   reset();
   threads.state.events = [
     { type: "answered", data: { title: "Install auto-name 0.3.0 (dev.kagan.auto-name)", option: "yes" } },
+    { type: "answered", data: { title: "Which store?", option: "other", text: "use sqlite queue" } },
+    { type: "answered", data: { title: "Deploy billing migration now?", option: "no", text: "No" } },
   ];
 
   const got = await signal.gatherSignal(thread);
 
-  // The answer is the person's words as written, and its useful words are evidence.
-  assert.equal(got.prompt, "Install auto-name 0.3.0 (dev.kagan.auto-name)");
+  assert.ok(got.prompt.includes("auto-name"), got.prompt);
+  assert.ok(got.prompt.includes("use sqlite queue"), got.prompt);
+  assert.ok(!got.prompt.includes("Deploy billing"), "declined question must not enter prompt");
   assert.ok(got.goal.join("\n").includes("auto-name"), got.goal.join("\n"));
 });
 
-test("answers nothing when the host reads fail", async () => {
+test("answers nothing and marks eventsRead false when the host reads fail", async () => {
   reset();
   threads.state.failReads = true;
   const got = await signal.gatherSignal(thread, { deep: true });
-  assert.deepEqual(got, { goal: [], recent: [], prompt: "", paths: [] });
+  assert.deepEqual(got, { goal: [], recent: [], prompt: "", paths: [], eventsRead: false });
   threads.state.failReads = false;
 });
 

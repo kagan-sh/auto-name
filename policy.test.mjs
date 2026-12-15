@@ -16,11 +16,31 @@ const said = goal.join("\n");
 
 test("needs five words of prompt or a changed file", () => {
   assert.equal(hasEnoughEvidence("continue"), false);
+  assert.equal(hasEnoughEvidence("the and of to in"), false);
+  assert.equal(hasEnoughEvidence("1 2 3 4 5"), false);
+  assert.equal(hasEnoughEvidence("please thank you so much"), false);
+  assert.equal(hasEnoughEvidence("/clear"), false);
+  assert.equal(hasEnoughEvidence("/compact"), false);
   assert.equal(hasEnoughEvidence("fix the canvas panel crash"), true);
   assert.equal(hasEnoughEvidence("/ship"), true);
   assert.equal(hasEnoughEvidence("continue", ["canvas/panel.js"]), true);
-  // A bare folder or index file is not evidence of anything.
+  // Bare folders, index files, lockfiles, and dotfiles are not evidence.
   assert.equal(hasEnoughEvidence("continue", ["src/index.ts"]), false);
+  assert.equal(hasEnoughEvidence("continue", ["package-lock.json"]), false);
+  assert.equal(hasEnoughEvidence("continue", [".DS_Store"]), false);
+  assert.equal(hasEnoughEvidence("continue", ["node_modules/foo/bar.js"]), false);
+});
+
+test("defers automatic naming when event log could not be read", () => {
+  const r = decideName({
+    currentTitle: "Antigravity CLI",
+    prompt: "",
+    goal: [],
+    paths: ["canvas/panel.js"],
+    eventsRead: false,
+  });
+  assert.equal(r.title, null);
+  assert.equal(r.reason, "too-short");
 });
 
 test("a title changed in the window is kept", () => {
@@ -60,6 +80,8 @@ test("says so when there is no name to propose", () => {
 
 test("recognises the kept-title error", () => {
   assert.ok(isKeptTitleError(new Error("the title is kept; rename it in the window")));
+  assert.ok(isKeptTitleError("the title is kept; rename it in the window"));
+  assert.ok(isKeptTitleError({ message: "the title is kept" }));
   assert.ok(!isKeptTitleError(new Error("thread not found")));
 });
 

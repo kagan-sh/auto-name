@@ -34,7 +34,7 @@ Approve **threads** and **database** when kagan asks.
 | Max words in a thread name | Sets the limit: 2, 3 or 4 words. |
 | Name this thread now | Names the shown thread from its menu. |
 
-Automatic naming needs one of these: a prompt of five words, a slash command, or a changed file. A shorter prompt keeps the current title. **Name this thread now** skips this bar. It also works while automatic renaming is off.
+Automatic naming needs one of these: a prompt of five words (with informative terms), a work slash command, or a meaningful changed file. A shorter prompt keeps the current title. **Name this thread now** skips this bar. It also works while automatic renaming is off.
 
 Kagan keeps a title after the first name. The plugin names a thread one time. A title that you set stays.
 

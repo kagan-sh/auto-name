@@ -27,6 +27,9 @@ function describe(error) {
 const queue = [];
 /** The drain loop's next wait, resolved by the next piece of work. */
 let wake = null;
+/** Per-thread serialization so `name-now` and background sweeps never race. */
+/** @type {Map<string, Promise<unknown>>} */
+const inFlight = new Map();
 
 /** Queue work and wake the one drain loop; nothing runs on a timer of its own. */
 function enqueue(work) {
@@ -35,6 +38,42 @@ function enqueue(work) {
     const resume = wake;
     wake = null;
     resume();
+  }
+}
+
+/**
+ * Run `fn` serialized per threadId so concurrent events/sweeps and `name-now`
+ * cannot double-rename or overwrite a settled row.
+ * @template T
+ * @param {string} threadId
+ * @param {() => Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+function serializeThread(threadId, fn) {
+  const prev = inFlight.get(threadId) || Promise.resolve();
+  const nextRun = prev.catch(() => {}).then(fn);
+  inFlight.set(threadId, nextRun);
+  nextRun.finally(() => {
+    if (inFlight.get(threadId) === nextRun) inFlight.delete(threadId);
+  });
+  return nextRun;
+}
+
+/** Settle a host job without letting a timed-out job throw out of the loop. */
+function settleReply(jobId, value) {
+  try {
+    reply(jobId, value);
+  } catch (error) {
+    log("warn", `reply ${jobId}: ${describe(error)}`);
+  }
+}
+
+/** Fail a host job without letting a timed-out job throw out of the loop. */
+function settleFail(jobId, message) {
+  try {
+    fail(jobId, message);
+  } catch (error) {
+    log("warn", `fail ${jobId}: ${describe(error)}`);
   }
 }
 
@@ -51,9 +90,10 @@ export default class Plugin extends View {
           return;
         }
         try {
-          reply(job.id, await dispatchJob(job));
+          const result = await dispatchJob(job);
+          settleReply(job.id, result);
         } catch (error) {
-          fail(job.id, String(error));
+          settleFail(job.id, String(error));
         }
       }
     });
@@ -63,12 +103,12 @@ export default class Plugin extends View {
         try {
           if (cfg().enabled) {
             await ensureDb();
-            enqueue({ kind: "sweep" });
+            if (await dueForSweep()) enqueue({ kind: "sweep" });
           }
         } catch (error) {
           log("error", `sweep timer: ${describe(error)}`);
         }
-        await cx.sleep(Math.max(5, cfg().intervalSec) * 1000);
+        await cx.sleep(cfg().intervalSec * 1000);
       }
     });
 
@@ -100,9 +140,11 @@ async function dispatchJob(job) {
   }
 
   if (job.kind === "command" && job.command === "name-now") {
-    const threadId = typeof job.threadId === "string" ? job.threadId : "";
+    const threadId = typeof job.threadId === "string" ? job.threadId.trim() : "";
+    if (!threadId) throw new Error("name-now requires a threadId");
     // The person asked, so the five-word bar and the setting do not apply.
-    if (threadId) await considerThread(threadId, { force: true });
+    const outcome = await considerThread(threadId, { force: true });
+    if (outcome === "failed") throw new Error(`Failed to name thread ${threadId}`);
     return null;
   }
 
@@ -137,24 +179,31 @@ async function runBatch(batch) {
     const seen = new Set();
     for (const id of focus) {
       seen.add(id);
-      await considerThread(id);
+      try {
+        await considerThread(id);
+      } catch (error) {
+        log("warn", `consider ${id}: ${describe(error)}`);
+      }
     }
     if (await dueForSweep()) await sweepAll({ skip: seen });
     return;
   }
 
-  await sweepAll();
+  if (await dueForSweep()) await sweepAll();
 }
 
 function cfg() {
   const s = settings() || {};
-  const interval = Number(s.intervalSec);
-  const maxWords = Number(s.maxWords);
+  const interval = typeof s.intervalSec === "boolean" ? NaN : Number(s.intervalSec);
+  const maxWords = typeof s.maxWords === "boolean" ? NaN : Number(s.maxWords);
   return {
-    enabled: s.enabled !== false,
-    intervalSec: Number.isFinite(interval) && interval > 0 ? interval : 45,
+    enabled: s.enabled === undefined ? true : s.enabled === true,
+    intervalSec: Number.isFinite(interval) && interval >= 5 ? Math.floor(interval) : 45,
     maxWords:
-      Number.isFinite(maxWords) && maxWords >= 1 && maxWords <= MAX_WORDS
+      Number.isFinite(maxWords) &&
+      Number.isInteger(maxWords) &&
+      maxWords >= 1 &&
+      maxWords <= MAX_WORDS
         ? maxWords
         : MAX_WORDS,
   };
@@ -177,15 +226,21 @@ function isListed(thread) {
  * @returns {Promise<{ named: number, seen: number }>}
  */
 async function sweepAll(opts = {}) {
-  await recordSweep();
   let named = 0;
   let seen = 0;
   if (!cfg().enabled) return { named, seen };
 
-  for (const thread of await visibleThreads()) {
+  const listed = await visibleThreads();
+  await recordSweep();
+
+  for (const thread of listed) {
     if (opts.skip?.has(thread.id)) continue;
     seen++;
-    if ((await considerThread(thread.id)) === "named") named++;
+    try {
+      if ((await considerThread(thread.id)) === "named") named++;
+    } catch (error) {
+      log("warn", `consider ${thread.id}: ${describe(error)}`);
+    }
   }
   log("info", `sweep: named ${named}, seen ${seen}`);
   return { named, seen };
@@ -196,11 +251,13 @@ async function sweepAll(opts = {}) {
  */
 async function visibleThreads() {
   try {
-    return (sidebar().threads || []).filter(isListed);
+    const shown = sidebar()?.threads;
+    if (Array.isArray(shown) && shown.length > 0) return shown.filter(isListed);
   } catch (error) {
     log("debug", `sidebar: ${describe(error)}`);
-    return (await list({ archived: false, limit: 80 })).filter(isListed);
   }
+  const all = await list({ archived: false, limit: 80 });
+  return Array.isArray(all) ? all.filter(isListed) : [];
 }
 
 /** A failed row write is logged; it must not escape the batch. */
@@ -221,8 +278,17 @@ async function remember(name) {
  * @param {{ force?: boolean }} [opts] force: the person asked for this thread
  * @returns {Promise<"named" | "skipped" | "failed">}
  */
-async function considerThread(threadId, opts = {}) {
-  if (!threadId) return "skipped";
+function considerThread(threadId, opts = {}) {
+  if (!threadId) return Promise.resolve("skipped");
+  return serializeThread(threadId, () => considerThreadSerialized(threadId, opts));
+}
+
+/**
+ * @param {string} threadId
+ * @param {{ force?: boolean }} [opts]
+ * @returns {Promise<"named" | "skipped" | "failed">}
+ */
+async function considerThreadSerialized(threadId, opts = {}) {
   if (!cfg().enabled && !opts.force) return "skipped";
 
   const state = await loadState(threadId);
@@ -235,6 +301,7 @@ async function considerThread(threadId, opts = {}) {
     log("warn", `get ${threadId}: ${describe(error)}`);
     return "failed";
   }
+  if (!thread || typeof thread !== "object") return "failed";
   if (!opts.force && !isListed(thread)) return "skipped";
 
   const signal = await gatherSignal(thread, { deep: true });
@@ -247,6 +314,7 @@ async function considerThread(threadId, opts = {}) {
     paths: signal.paths,
     maxWords: cfg().maxWords,
     force: opts.force,
+    eventsRead: signal.eventsRead,
   });
 
   if (!decision.title) {
@@ -257,11 +325,17 @@ async function considerThread(threadId, opts = {}) {
     return "skipped";
   }
 
+  // Re-check enabled right before mutating the host on automatic runs.
+  if (!opts.force && !cfg().enabled) return "skipped";
+
   try {
     await rename(threadId, decision.title);
   } catch (error) {
     if (isKeptTitleError(error)) {
-      await remember({ threadId, title: thread.title, reason: "kept" });
+      const latest = await loadState(threadId);
+      if (!latest?.settled) {
+        await remember({ threadId, title: thread.title, reason: "kept" });
+      }
     } else {
       log("warn", `rename ${threadId} → “${decision.title}”: ${describe(error)}`);
       return "failed";

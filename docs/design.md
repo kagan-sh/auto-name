@@ -10,21 +10,22 @@ holds and picks the phrase that best fits the sidebar.
 | Evidence | Where it comes from |
 | --- | --- |
 | The person's prompts | `message` events with the `user` role |
-| An answered question | the title of the `answered` event |
-| Changed files | uncommitted changes and the branch, plus `file.changed` events |
-| The branch and folder | the thread's environment, when the sweep is deep |
-| The project | the project's name |
+| An answered question | the person's answer (`text`, `option`, `fields`) and non-declined `answered` titles |
+| Changed files | uncommitted changes and the branch, plus `file.changed` / `file.predicted` paths |
+| The branch and folder | the thread's environment (skipping trunk branches and generated/placeholder folders) |
+| The project | the project's name (skipping personal projects) |
 
-Code blocks, tool output, ids and program names are dropped before scoring, so
-a title never reads `thr_1a2b` or `bash`.
+Fenced code blocks, stack traces, URLs, CLI flags, tool output, host notices,
+ids and program names are dropped before scoring, so a title never reads
+`thr_1a2b` or `bash`.
 
 ## The bar for a name
 
 Automatic naming needs one of:
 
-- a prompt of five words or more, ignoring commands;
-- a slash command, which names the work it is applied to;
-- a changed file whose name suggests something.
+- a prompt of five words or more (with at least two informative words), ignoring commands;
+- a work slash command (excluding session utility commands like `/clear` or `/compact`);
+- a changed file whose name suggests something (ignoring lockfiles, dotfiles and build directories).
 
 A short prompt, such as `continue`, leaves the title alone until a later turn
 brings more. A person who does not want to wait can run **Name this thread now**
@@ -33,18 +34,21 @@ even with automatic renaming switched off.
 
 ## The name
 
-A title is one to four words, up to 36 characters, in lowercase. Two or three
-words score best; one word wins only when it is specific. A candidate is scored
-on how often its words appear in the prompt and in recent events, whether they
-match a changed file, and whether the words are joined in the original text.
-Long phrases are cut at a word boundary, never mid-word, and a vague word
-(`fix`, `update`, `page`) is penalised, so it rarely wins alone.
+A title is one to `maxWords` words (2–4, default 4), up to 36 characters, in
+lowercase. Two or three words score best; one word wins only when it is
+specific. A candidate is scored on how often its words appear in the prompt and
+in recent events, whether they match a changed file, and whether the words are
+joined in the original text. Long phrases are cut at a word boundary (only a
+single oversized word is clipped), and vague words (`fix`, `update`, `page`) are
+penalised so an all-vague phrase never wins.
 
 The same evidence always gives the same title, and a tie is broken by length and
-then alphabetically, so a name does not flicker between two candidates.
+then alphabetically by code unit, so a name does not flicker between two
+candidates across locales.
 
-Names are English words. The scorer has no language model, so a prompt in
-another language gets an English name, and there is no sentence case.
+Names use ASCII Latin words (with diacritics folded). The scorer has no language
+model, so prompts written exclusively in non-Latin scripts yield no title unless
+paths, commands or Latin terms provide evidence, and there is no sentence case.
 
 ## One name per thread
 
