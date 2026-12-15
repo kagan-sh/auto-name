@@ -138,6 +138,7 @@ test("writes one row per thread", async () => {
 
 test("upgrades a 0.2 database and drops the unused fingerprint", () => {
   const old = oldDatabase();
+  old.exec("INSERT INTO names VALUES ('thr_kept_old', 'Antigravity CLI', 'fp2', 'kept', 2)");
 
   for (const sql of store.MIGRATIONS.slice(2)) old.exec(sql);
 
@@ -146,6 +147,8 @@ test("upgrades a 0.2 database and drops the unused fingerprint", () => {
   const row = old.prepare("SELECT * FROM names WHERE thread_id = ?").get("thr_old");
   assert.equal(row.auto_title, "old name");
   assert.equal(row.settled, 0, "an existing name is not settled by the migration");
+  const keptRow = old.prepare("SELECT * FROM names WHERE thread_id = ?").get("thr_kept_old");
+  assert.equal(keptRow, undefined, "stale kept rows are cleared once for re-evaluation");
   old.close();
 });
 

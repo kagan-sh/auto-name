@@ -376,7 +376,10 @@ export function proposeTitle(input) {
  * @param {string} title
  */
 export function isPlaceholder(title) {
-  const t = String(title || "").trim();
+  const t = String(title || "")
+    .trim()
+    .replace(/\s+\(continued\)$/i, "")
+    .trim();
   if (!t) return true;
   if (PLACEHOLDER.test(t) || PROGRAM.test(t)) return true;
 

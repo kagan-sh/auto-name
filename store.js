@@ -40,6 +40,10 @@ export const MIGRATIONS = [
     SELECT thread_id, auto_title, reason, renamed_at, settled FROM names;
   DROP TABLE names;
   ALTER TABLE names_v4 RENAME TO names`,
+  // 0.6.1: re-evaluate threads previously settled as "kept" before newer
+  // placeholder labels (Antigravity CLI, Claude Code, OpenCode, (continued))
+  // were recognised; real titles re-settle locally on the next sweep.
+  `DELETE FROM names WHERE reason = 'kept'`,
 ];
 
 /**
