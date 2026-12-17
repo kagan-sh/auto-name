@@ -21,9 +21,24 @@ import {
 import { gatherSignal } from "./signal.js";
 import { MAX_BATCH_SIZE, proposeTitlesWithModel } from "./model.js";
 
+/** A failure as one message, including host error objects without a stack. */
+function errorText(error) {
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === "object" && typeof error.message === "string") {
+    return error.message;
+  }
+  const text = String(error);
+  if (text && text !== "[object Object]") return text;
+  try {
+    return JSON.stringify(error) || "unknown error";
+  } catch {
+    return "unknown error";
+  }
+}
+
 /** A failure as one log line, with the stack when the error has one. */
 function describe(error) {
-  return error instanceof Error ? (error.stack ?? error.message) : String(error);
+  return error instanceof Error ? (error.stack ?? error.message) : errorText(error);
 }
 
 /**
@@ -146,27 +161,42 @@ void jobLoop();
 void sweepLoop();
 void drainLoop();
 
+/** One Run now pass at a time; the host busy state clears before a sweep ends. */
+let runNowBusy = false;
+
 /**
  * Runs one naming pass now and reports the result as a toast, for the Run now
- * settings action.
+ * settings action. Starts in the background so the command replies before the
+ * host's 10s timeout.
  */
 async function runNow() {
+  if (runNowBusy) return;
+  runNowBusy = true;
   try {
-    await ensureDb();
-    if (cfg().mode === "model") {
-      const { named, eligible } = await sweepWithModel({ force: true });
-      await toast(
-        eligible === 0
-          ? "No unnamed placeholder threads found."
-          : `Named ${named} of ${eligible} placeholder thread${eligible === 1 ? "" : "s"}.`,
-      );
-    } else {
-      const { named, seen } = await sweepAll({ force: true });
-      await toast(`Checked ${seen} thread${seen === 1 ? "" : "s"}, named ${named}.`);
+    let message;
+    try {
+      await ensureDb();
+      if (cfg().mode === "model") {
+        const { named, eligible } = await sweepWithModel({ force: true });
+        message =
+          eligible === 0
+            ? "No unnamed placeholder threads found."
+            : `Named ${named} of ${eligible} placeholder thread${eligible === 1 ? "" : "s"}.`;
+      } else {
+        const { named, seen } = await sweepAll({ force: true });
+        message = `Checked ${seen} thread${seen === 1 ? "" : "s"}, named ${named}.`;
+      }
+    } catch (error) {
+      log("warn", `run now: ${describe(error)}`);
+      message = `Run now failed: ${errorText(error)}`;
     }
-  } catch (error) {
-    log("warn", `run now: ${describe(error)}`);
-    await toast(`Run now failed: ${error instanceof Error ? error.message : String(error)}`);
+    try {
+      await toast(message);
+    } catch (error) {
+      log("warn", `run now toast: ${describe(error)}`);
+    }
+  } finally {
+    runNowBusy = false;
   }
 }
 
@@ -208,7 +238,8 @@ async function dispatchJob(job) {
   }
 
   if (job.kind === "command" && job.command === "run-now") {
-    await runNow();
+    // The sweep can outlast the host's 10s command timeout, so reply now and toast later.
+    void runNow();
     return null;
   }
 

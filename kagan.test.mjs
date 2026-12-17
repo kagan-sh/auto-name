@@ -9,6 +9,11 @@ test("the manifest points at the plugin entry", () => {
   assert.equal(manifest.entry, "main.js");
 });
 
+test("the manifest version and kagan floor match the web model", () => {
+  assert.equal(manifest.version, "0.7.0");
+  assert.equal(manifest.kagan, ">=0.27.0");
+});
+
 test("the word ceiling matches the manifest", async () => {
   const { MAX_WORDS } = await import("./text.js");
   const options = manifest.settings.maxWords.options;

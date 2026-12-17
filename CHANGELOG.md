@@ -5,7 +5,7 @@
 ### Changed
 
 - Runs on kagan 0.27.0 or later and the web plugin model: the entry is an ES module job loop with no native view imports.
-- The Settings **Run now** action is a declared command drawn by kagan; it reports how many threads it checked or named in a toast.
+- The Settings **Run now** action is a declared command drawn by kagan; it replies at once, ignores repeat clicks during a pass, and reports how many threads it checked or named in a toast when the pass finishes.
 - The manifest drops the native settings view and requires kagan 0.27.0.
 
 ## 0.6.0 (2026-12-02)
