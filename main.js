@@ -1,13 +1,9 @@
 // @ts-check
 /**
  * Names a placeholder thread once, from what was said and which files changed.
- * The host keeps this view off screen. Settings and the thread menu's command
- * are the only controls.
+ * Settings and the thread menu are the only controls.
  */
-import { View, div } from "gpui-kit";
-import { v_flex } from "gpui-base";
-import { KgButton } from "gpui-component";
-import { log, settings } from "kagan/host";
+import { log, settings, toast } from "kagan/host";
 import { next, reply, fail } from "kagan/jobs";
 import { get, list, rename, sidebar } from "kagan/threads";
 import { MAX_WORDS } from "./text.js";
@@ -92,110 +88,85 @@ function settleFail(jobId, message) {
   }
 }
 
-export default class Plugin extends View {
-  init(_props, cx) {
-    cx.spawn(async () => {
-      for (;;) {
-        let job;
-        try {
-          job = await next();
-        } catch (error) {
-          // The host closed the queue: this plugin is unloading.
-          log("info", `job loop stopped: ${describe(error)}`);
-          return;
-        }
-        try {
-          const result = await dispatchJob(job);
-          settleReply(job.id, result);
-        } catch (error) {
-          settleFail(job.id, String(error));
-        }
-      }
-    });
+/** Resolve after `ms` milliseconds without blocking the script runtime. */
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
-    cx.spawn(async (cx) => {
-      for (;;) {
-        const current = cfg();
-        try {
-          if (current.enabled) {
-            await ensureDb();
-            if (current.mode === "model") {
-              if (await dueForModelSweep()) enqueue({ kind: "model-sweep" });
-            } else if (await dueForSweep()) {
-              enqueue({ kind: "sweep" });
-            }
-          }
-        } catch (error) {
-          log("error", `sweep timer: ${describe(error)}`);
-        }
-        const waitSec =
-          current.mode === "model" ? Math.max(60, current.intervalSec) : current.intervalSec;
-        await cx.sleep(waitSec * 1000);
-      }
-    });
-
-    cx.spawn(async () => {
-      for (;;) {
-        if (!queue.length) await new Promise((resolve) => (wake = resolve));
-        wake = null;
-        await drain();
-      }
-    });
-  }
-
-  render() {
-    return div();
+/** Wait for the next job and answer it; runs for the life of the plugin. */
+async function jobLoop() {
+  for (;;) {
+    let job;
+    try {
+      job = await next();
+    } catch (error) {
+      // The host closed the queue: this plugin is unloading.
+      log("info", `job loop stopped: ${describe(error)}`);
+      return;
+    }
+    dispatchJob(job).then(
+      (value) => settleReply(job.id, value === undefined ? null : value),
+      (error) => settleFail(job.id, String(error)),
+    );
   }
 }
 
-/**
- * Rendered below Auto Name's declared settings in kagan Settings so the person
- * can trigger an immediate naming pass without waiting for the schedule.
- */
-export class Settings extends View {
-  init(_props, cx) {
-    this.cx = cx;
-    this.busy = false;
-    this.status = "";
-  }
-
-  runNow() {
-    if (this.busy) return;
-    this.busy = true;
-    this.status = "Running naming pass…";
-    this.cx.notify();
-
-    this.cx.spawn(async () => {
-      try {
+/** Check on the interval and queue work due on the schedule. */
+async function sweepLoop() {
+  for (;;) {
+    const current = cfg();
+    try {
+      if (current.enabled) {
         await ensureDb();
-        if (cfg().mode === "model") {
-          const { named, eligible } = await sweepWithModel({ force: true });
-          this.status =
-            eligible === 0
-              ? "No unnamed placeholder threads found."
-              : `Named ${named} of ${eligible} placeholder thread${eligible === 1 ? "" : "s"}.`;
-        } else {
-          const { named, seen } = await sweepAll({ force: true });
-          this.status = `Checked ${seen} thread${seen === 1 ? "" : "s"}, named ${named}.`;
+        if (current.mode === "model") {
+          if (await dueForModelSweep()) enqueue({ kind: "model-sweep" });
+        } else if (await dueForSweep()) {
+          enqueue({ kind: "sweep" });
         }
-      } catch (error) {
-        log("warn", `settings run now: ${describe(error)}`);
-        this.status = `Failed: ${error instanceof Error ? error.message : String(error)}`;
-      } finally {
-        this.busy = false;
-        this.cx.notify();
       }
-    });
+    } catch (error) {
+      log("error", `sweep timer: ${describe(error)}`);
+    }
+    const waitSec =
+      current.mode === "model" ? Math.max(60, current.intervalSec) : current.intervalSec;
+    await delay(waitSec * 1000);
   }
+}
 
-  render() {
-    const button = new KgButton("auto-name-run-now")
-      .label(this.busy ? "Running…" : "Run now")
-      .primary()
-      .compact()
-      .on_click(() => this.runNow());
-    const box = v_flex().gap_1().p_2().child(button);
-    return this.status ? box.child(div().child(this.status)) : box;
+/** Drain queued work in order, one batch at a time. */
+async function drainLoop() {
+  for (;;) {
+    if (!queue.length) await new Promise((resolve) => (wake = resolve));
+    wake = null;
+    await drain();
+  }
+}
+
+void jobLoop();
+void sweepLoop();
+void drainLoop();
+
+/**
+ * Runs one naming pass now and reports the result as a toast, for the Run now
+ * settings action.
+ */
+async function runNow() {
+  try {
+    await ensureDb();
+    if (cfg().mode === "model") {
+      const { named, eligible } = await sweepWithModel({ force: true });
+      await toast(
+        eligible === 0
+          ? "No unnamed placeholder threads found."
+          : `Named ${named} of ${eligible} placeholder thread${eligible === 1 ? "" : "s"}.`,
+      );
+    } else {
+      const { named, seen } = await sweepAll({ force: true });
+      await toast(`Checked ${seen} thread${seen === 1 ? "" : "s"}, named ${named}.`);
+    }
+  } catch (error) {
+    log("warn", `run now: ${describe(error)}`);
+    await toast(`Run now failed: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
@@ -233,6 +204,11 @@ async function dispatchJob(job) {
   if (job.kind === "command" && job.command === "name-all-now") {
     if (cfg().mode === "model") enqueue({ kind: "model-sweep", force: true });
     else enqueue({ kind: "sweep", force: true });
+    return null;
+  }
+
+  if (job.kind === "command" && job.command === "run-now") {
+    await runNow();
     return null;
   }
 

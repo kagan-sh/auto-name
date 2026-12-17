@@ -11,9 +11,6 @@ import { pathToFileURL } from "node:url";
 const STUBS = {
   "loader.mjs": `
 const map = {
-  "gpui-kit": "./gpui-kit.mjs",
-  "gpui-base": "./gpui-base.mjs",
-  "gpui-component": "./gpui-component.mjs",
   "kagan/host": "./kagan-host.mjs",
   "kagan/jobs": "./kagan-jobs.mjs",
   "kagan/threads": "./kagan-threads.mjs",
@@ -25,39 +22,11 @@ export async function resolve(specifier, context, nextResolve) {
   return nextResolve(specifier, context);
 }
 `,
-  "gpui-kit.mjs": `
-const node = () => {
-  const n = {};
-  for (const call of ["child", "children", "gap_1", "p_2"]) n[call] = () => n;
-  return n;
-};
-export const div = () => node();
-export class View {
-  init() {}
-  render() { return null; }
-}
-`,
-  "gpui-base.mjs": `
-const node = () => {
-  const n = {};
-  for (const call of ["child", "children", "gap_1", "p_2"]) n[call] = () => n;
-  return n;
-};
-export const v_flex = () => node();
-`,
-  "gpui-component.mjs": `
-export class KgButton {
-  constructor(id) { this.id = id; }
-  label() { return this; }
-  primary() { return this; }
-  compact() { return this; }
-  on_click() { return this; }
-}
-`,
   "kagan-host.mjs": `
-export const state = { settings: {}, logs: [] };
+export const state = { settings: {}, logs: [], toasts: [] };
 export function log(level, message) { state.logs.push({ level, message }); }
 export function settings() { return state.settings; }
+export async function toast(message) { state.toasts.push(message); }
 `,
   "kagan-jobs.mjs": `
 export const state = { pending: [], replied: [], failed: [] };
@@ -169,24 +138,18 @@ before(async () => {
   jobs = await load("kagan-jobs.mjs");
   host = await load("kagan-host.mjs");
 
-  const { default: Plugin } = await import("./main.js");
-  let running = true;
-  const cx = {
-    spawn: (run) => void run(cx),
-    // The 15s check interval parks, so a test never sees a sweep it did not ask
-    // for. A promise that never settles does not hold the event loop open.
-    sleep: (ms) => {
+  // The plugin's interval waits are long; record them and let the test's own short waits run.
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (ms >= 5000) {
       sleeps.push(ms);
-      return running && ms < 5000
-        ? new Promise((resolve) => setTimeout(resolve, Math.min(ms, 5)))
-        : new Promise(() => {});
-    },
-    timer: { every: () => null },
-    notify: () => {},
+      return null;
+    }
+    return realSetTimeout(fn, ms, ...args);
   };
-  new Plugin().init({}, cx);
+  await import("./main.js");
   stop = () => {
-    running = false;
+    globalThis.setTimeout = realSetTimeout;
   };
 });
 
@@ -209,6 +172,7 @@ async function reset() {
   if (db.state.db) db.state.db.exec("DELETE FROM names; DELETE FROM meta;");
   jobs.state.replied.length = 0;
   jobs.state.failed.length = 0;
+  host.state.toasts.length = 0;
   sleeps.length = 0;
   host.state.settings = {
     enabled: true,
@@ -564,4 +528,40 @@ test("model mode batches unnamed threads on name-all-now and skips per-event run
     { id: "thr_m2", title: "sidebar thread naming" },
   ]);
   assert.equal((await named("thr_m1")).reason, "model");
+});
+
+test("run-now names the placeholders and reports a toast", async () => {
+  await reset();
+  threads.state.threads.set("thr_run", thread("thr_run", "agent"));
+  threads.state.events = [{ type: "message", data: { role: "user", text: said } }];
+
+  jobs.push({ id: "job_run_now", kind: "command", command: "run-now" });
+  await waitFor(() => jobs.state.replied.some((r) => r.id === "job_run_now"), "run-now reply");
+
+  assert.deepEqual(threads.state.renamed, [{ id: "thr_run", title: "auto thread naming" }]);
+  assert.deepEqual(host.state.toasts, ["Checked 1 thread, named 1."]);
+});
+
+test("run-now in model mode names the batch and reports the count", async () => {
+  await reset();
+  host.state.settings = {
+    enabled: true,
+    mode: "model",
+    provider: "opencode",
+    model: "opencode-go/deepseek-v4.1-flash",
+    scheduleHours: "3",
+    intervalSec: "15",
+    maxWords: "4",
+  };
+  threads.state.threads.set("thr_rm", thread("thr_rm", "Antigravity CLI"));
+  threads.state.events = [{ type: "message", data: { role: "user", text: said } }];
+  threads.state.workerReply = JSON.stringify({ thr_rm: "auto name settings action" });
+
+  jobs.push({ id: "job_run_model", kind: "command", command: "run-now" });
+  await waitFor(() => jobs.state.replied.some((r) => r.id === "job_run_model"), "run-now reply");
+
+  assert.deepEqual(threads.state.renamed, [
+    { id: "thr_rm", title: "auto name settings action" },
+  ]);
+  assert.deepEqual(host.state.toasts, ["Named 1 of 1 placeholder thread."]);
 });
