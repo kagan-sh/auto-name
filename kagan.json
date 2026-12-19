@@ -1,15 +1,12 @@
 {
   "id": "dev.kagan.auto-name",
   "name": "Auto Name",
-  "version": "0.6.0",
-  "kagan": ">=0.5.0",
+  "version": "0.7.0",
+  "kagan": ">=0.27.0",
   "entry": "main.js",
   "instructions": "Names placeholder threads once, either deterministically from the prompt and changed files or on a schedule using a chosen ACP provider and model. Kagan keeps a title after the first name, so titled threads are left alone.",
   "powers": {
     "areas": ["threads", "database"]
-  },
-  "ui": {
-    "settings": "Settings"
   },
   "settings": {
     "enabled": {
@@ -76,6 +73,13 @@
       "title": "Name unnamed threads now",
       "description": "Runs one naming pass across all unnamed placeholder threads using the active mode",
       "when": "always"
+    },
+    {
+      "id": "run-now",
+      "title": "Run now",
+      "description": "Runs one naming pass across all unnamed placeholder threads now and reports the result",
+      "when": "always",
+      "settings": true
     }
   ],
   "events": [

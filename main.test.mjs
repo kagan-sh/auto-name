@@ -11,9 +11,6 @@ import { pathToFileURL } from "node:url";
 const STUBS = {
   "loader.mjs": `
 const map = {
-  "gpui-kit": "./gpui-kit.mjs",
-  "gpui-base": "./gpui-base.mjs",
-  "gpui-component": "./gpui-component.mjs",
   "kagan/host": "./kagan-host.mjs",
   "kagan/jobs": "./kagan-jobs.mjs",
   "kagan/threads": "./kagan-threads.mjs",
@@ -25,39 +22,18 @@ export async function resolve(specifier, context, nextResolve) {
   return nextResolve(specifier, context);
 }
 `,
-  "gpui-kit.mjs": `
-const node = () => {
-  const n = {};
-  for (const call of ["child", "children", "gap_1", "p_2"]) n[call] = () => n;
-  return n;
-};
-export const div = () => node();
-export class View {
-  init() {}
-  render() { return null; }
-}
-`,
-  "gpui-base.mjs": `
-const node = () => {
-  const n = {};
-  for (const call of ["child", "children", "gap_1", "p_2"]) n[call] = () => n;
-  return n;
-};
-export const v_flex = () => node();
-`,
-  "gpui-component.mjs": `
-export class KgButton {
-  constructor(id) { this.id = id; }
-  label() { return this; }
-  primary() { return this; }
-  compact() { return this; }
-  on_click() { return this; }
-}
-`,
   "kagan-host.mjs": `
-export const state = { settings: {}, logs: [] };
+export const state = { settings: {}, logs: [], toasts: [], toastError: null };
 export function log(level, message) { state.logs.push({ level, message }); }
 export function settings() { return state.settings; }
+export async function toast(message) {
+  state.toasts.push(message);
+  if (state.toastError) {
+    const error = state.toastError;
+    state.toastError = null;
+    throw error;
+  }
+}
 `,
   "kagan-jobs.mjs": `
 export const state = { pending: [], replied: [], failed: [] };
@@ -83,8 +59,10 @@ export const state = {
   workerReply: "{}",
   renameError: null,
   sidebarError: null,
+  getGate: null,
 };
 export async function get(id) {
+  if (state.getGate) await state.getGate;
   const thread = state.threads.get(id);
   if (!thread) throw new Error("thread not found: " + id);
   return { ...thread };
@@ -153,8 +131,10 @@ let db;
 let jobs;
 /** @type {Record<string, any>} */
 let host;
-/** Every wait the plugin asked the host for, in order. */
+/** Every long wait the plugin asked for, in order. */
 const sleeps = [];
+/** Long waits the sweep loop is suspended on; firing one advances it. */
+const sweepTimers = [];
 let stop = () => {};
 
 before(async () => {
@@ -169,24 +149,19 @@ before(async () => {
   jobs = await load("kagan-jobs.mjs");
   host = await load("kagan-host.mjs");
 
-  const { default: Plugin } = await import("./main.js");
-  let running = true;
-  const cx = {
-    spawn: (run) => void run(cx),
-    // The 15s check interval parks, so a test never sees a sweep it did not ask
-    // for. A promise that never settles does not hold the event loop open.
-    sleep: (ms) => {
+  // The plugin's interval waits are long; hold them so tests can fire them on demand.
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (ms >= 5000) {
       sleeps.push(ms);
-      return running && ms < 5000
-        ? new Promise((resolve) => setTimeout(resolve, Math.min(ms, 5)))
-        : new Promise(() => {});
-    },
-    timer: { every: () => null },
-    notify: () => {},
+      sweepTimers.push(() => fn(...args));
+      return null;
+    }
+    return realSetTimeout(fn, ms, ...args);
   };
-  new Plugin().init({}, cx);
+  await import("./main.js");
   stop = () => {
-    running = false;
+    globalThis.setTimeout = realSetTimeout;
   };
 });
 
@@ -206,9 +181,12 @@ async function reset() {
   threads.state.workerReply = "{}";
   threads.state.renameError = null;
   threads.state.sidebarError = null;
+  threads.state.getGate = null;
   if (db.state.db) db.state.db.exec("DELETE FROM names; DELETE FROM meta;");
   jobs.state.replied.length = 0;
   jobs.state.failed.length = 0;
+  host.state.toasts.length = 0;
+  host.state.toastError = null;
   sleeps.length = 0;
   host.state.settings = {
     enabled: true,
@@ -249,6 +227,21 @@ async function waitFor(check, what) {
 }
 
 const tick = () => waitFor(() => true, "a turn");
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => (resolve = done));
+  return { promise, resolve };
+}
+
+/** Fire the sweep loop's pending interval wait and return the next wait it requests. */
+async function fireSweepTimer() {
+  await waitFor(() => sweepTimers.length > 0, "the sweep loop's interval wait");
+  const fire = sweepTimers.shift();
+  fire();
+  await waitFor(() => sweepTimers.length > 0, "the sweep loop's next interval wait");
+  return sleeps[sleeps.length - 1];
+}
 
 async function event(threadId, id = `job_${Math.random()}`) {
   jobs.push({ id, kind: "event", threadId, type: "thread.idle", projectId: "proj_1" });
@@ -564,4 +557,141 @@ test("model mode batches unnamed threads on name-all-now and skips per-event run
     { id: "thr_m2", title: "sidebar thread naming" },
   ]);
   assert.equal((await named("thr_m1")).reason, "model");
+});
+
+test("run-now names the placeholders and reports a toast", async () => {
+  await reset();
+  threads.state.threads.set("thr_run", thread("thr_run", "agent"));
+  threads.state.events = [{ type: "message", data: { role: "user", text: said } }];
+
+  jobs.push({ id: "job_run_now", kind: "command", command: "run-now" });
+  await waitFor(() => jobs.state.replied.some((r) => r.id === "job_run_now"), "run-now reply");
+  await waitFor(() => host.state.toasts.length === 1, "run-now toast");
+
+  assert.deepEqual(threads.state.renamed, [{ id: "thr_run", title: "auto thread naming" }]);
+  assert.deepEqual(host.state.toasts, ["Checked 1 thread, named 1."]);
+});
+
+test("run-now replies before the sweep ends and toasts on completion", async () => {
+  await reset();
+  threads.state.threads.set("thr_run_slow", thread("thr_run_slow", "agent"));
+  threads.state.events = [{ type: "message", data: { role: "user", text: said } }];
+  const gate = deferred();
+  threads.state.getGate = gate.promise;
+
+  jobs.push({ id: "job_run_slow", kind: "command", command: "run-now" });
+  await waitFor(() => jobs.state.replied.some((r) => r.id === "job_run_slow"), "run-now reply");
+  assert.deepEqual(jobs.state.replied, [{ id: "job_run_slow", value: null }]);
+  assert.equal(threads.state.renamed.length, 0, "the sweep is still waiting");
+  assert.deepEqual(host.state.toasts, [], "no toast before the sweep ends");
+
+  gate.resolve();
+  await waitFor(() => host.state.toasts.length === 1, "run-now toast");
+  assert.deepEqual(threads.state.renamed, [
+    { id: "thr_run_slow", title: "auto thread naming" },
+  ]);
+  assert.deepEqual(host.state.toasts, ["Checked 1 thread, named 1."]);
+});
+
+test("a second run-now during a sweep does not start another", async () => {
+  await reset();
+  threads.state.threads.set("thr_run_once", thread("thr_run_once", "agent"));
+  threads.state.events = [{ type: "message", data: { role: "user", text: said } }];
+  const gate = deferred();
+  threads.state.getGate = gate.promise;
+
+  jobs.push({ id: "job_run_one", kind: "command", command: "run-now" });
+  await waitFor(() => jobs.state.replied.some((r) => r.id === "job_run_one"), "first reply");
+  jobs.push({ id: "job_run_two", kind: "command", command: "run-now" });
+  await waitFor(() => jobs.state.replied.some((r) => r.id === "job_run_two"), "second reply");
+
+  gate.resolve();
+  await waitFor(() => host.state.toasts.length > 0, "run-now toast");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  assert.equal(threads.state.renamed.length, 1);
+  assert.deepEqual(host.state.toasts, ["Checked 1 thread, named 1."]);
+});
+
+test("a toast failure is not retried as a sweep failure", async () => {
+  await reset();
+  threads.state.threads.set("thr_run_toast", thread("thr_run_toast", "agent"));
+  threads.state.events = [{ type: "message", data: { role: "user", text: said } }];
+  host.state.toastError = new Error("no kagan window is open");
+
+  jobs.push({ id: "job_run_toast", kind: "command", command: "run-now" });
+  await waitFor(() => host.state.toasts.length > 0, "the failed toast");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  assert.deepEqual(host.state.toasts, ["Checked 1 thread, named 1."]);
+  assert.match(
+    host.state.logs.map((entry) => entry.message).join("\n"),
+    /run now toast: .*no kagan window is open/,
+  );
+});
+
+test("run-now in model mode names the batch and reports the count", async () => {
+  await reset();
+  host.state.settings = {
+    enabled: true,
+    mode: "model",
+    provider: "opencode",
+    model: "opencode-go/deepseek-v4.1-flash",
+    scheduleHours: "3",
+    intervalSec: "15",
+    maxWords: "4",
+  };
+  threads.state.threads.set("thr_rm", thread("thr_rm", "Antigravity CLI"));
+  threads.state.events = [{ type: "message", data: { role: "user", text: said } }];
+  threads.state.workerReply = JSON.stringify({ thr_rm: "auto name settings action" });
+
+  jobs.push({ id: "job_run_model", kind: "command", command: "run-now" });
+  await waitFor(() => jobs.state.replied.some((r) => r.id === "job_run_model"), "run-now reply");
+  await waitFor(() => host.state.toasts.length === 1, "run-now toast");
+
+  assert.deepEqual(threads.state.renamed, [
+    { id: "thr_rm", title: "auto name settings action" },
+  ]);
+  assert.deepEqual(host.state.toasts, ["Named 1 of 1 placeholder thread."]);
+});
+
+test("the sweep loop checks on the interval and queues a due sweep", async () => {
+  await reset();
+  threads.state.threads.set("thr_tick", thread("thr_tick", "agent"));
+  threads.state.events = [{ type: "message", data: { role: "user", text: said } }];
+
+  const nextWait = await fireSweepTimer();
+  await waitFor(() => threads.state.renamed.length === 1, "the scheduled sweep");
+
+  assert.equal(nextWait, 15_000);
+  assert.deepEqual(threads.state.renamed, [{ id: "thr_tick", title: "auto thread naming" }]);
+});
+
+test("the sweep loop waits at least a minute in model mode", async () => {
+  await reset();
+  host.state.settings = {
+    enabled: true,
+    mode: "model",
+    provider: "opencode",
+    model: "opencode-go/deepseek-v4.1-flash",
+    scheduleHours: "1",
+    intervalSec: "15",
+    maxWords: "4",
+  };
+
+  const nextWait = await fireSweepTimer();
+  assert.equal(nextWait, 60_000);
+});
+
+test("the sweep loop waits while automatic renaming is off", async () => {
+  await reset();
+  host.state.settings = { enabled: false, intervalSec: "30", maxWords: "4" };
+  threads.state.threads.set("thr_off_loop", thread("thr_off_loop", "agent"));
+  threads.state.events = [{ type: "message", data: { role: "user", text: said } }];
+
+  const nextWait = await fireSweepTimer();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+
+  assert.equal(nextWait, 30_000);
+  assert.equal(threads.state.renamed.length, 0);
 });

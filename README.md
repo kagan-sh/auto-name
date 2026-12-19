@@ -23,7 +23,7 @@ Auto Name is a [kagan](https://kagan.sh) plugin. It replaces the program name in
 kg plugin install git:https://github.com/kagan-sh/auto-name@main
 ```
 
-Approve **threads** and **database** when kagan asks.
+Approve **threads** and **database** when kagan asks. Needs kagan 0.27.0 or later.
 
 ## Usage
 
@@ -38,6 +38,7 @@ Approve **threads** and **database** when kagan asks.
 | Max words in a thread name | Sets the limit: 2, 3 or 4 words. |
 | Name this thread now | Names the shown thread from its menu. |
 | Name unnamed threads now | Runs one naming pass across all unnamed placeholder threads now. |
+| Run now | Settings action: runs one naming pass now and shows the result in a toast. |
 
 Automatic naming needs one of these: a prompt of five words (with informative terms), a work slash command, or a meaningful changed file. A shorter prompt keeps the current title. **Name this thread now** skips this bar. It also works while automatic renaming is off.
 
